@@ -496,6 +496,10 @@ public class SlideEditor : DockPanel
             i => Change(() => { if (i == 0) S().Transition = null; else (S().Transition ??= new()).Kind = Kinds[i]; }), "How the words come in");
         how.Width = 130; how.Margin = new(0, 0, 4, 0);
         Row("Comes in", how, Number(() => S().Transition?.Duration ?? 0, v => Change(() => { if (S().Transition is { } t) t.Duration = v; }), 0, 30, "Seconds"));
+        Head("When it goes live");
+        var steps = new StepList(() => S().Actions, l => Change(() => { S().Actions = l; S().ByOperator(); }), "Nothing extra happens. A step can change the look, start a timer or run a macro.");
+        syncs.Add(steps.Refresh);
+        panel.Children.Add(steps);
     }
 
     /// Every object, the front one first.

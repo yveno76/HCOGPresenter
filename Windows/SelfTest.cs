@@ -104,6 +104,7 @@ public static class SelfTest
             Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, name + ".png"));
         }
         await Editor(folder, w, holy.Id);
+        await Macros(folder);
         await Remote(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -201,6 +202,14 @@ public static class SelfTest
         c.Pick([text.Id]); c.StartTyping(); c.Guides = true; await Settle();
         Save(all, (int)all.ActualWidth, (int)all.ActualHeight, Path.Combine(folder, "editor-words.png"));
         c.EndTyping();
+
+        Find<StepList>(w).First().Add(SwiftEnum.Of("stageMessage", "From the slide"));
+        Check("editor: a slide's steps are saved", Saved().Actions is [{ Case: "stageMessage" }]);
+        Live.Shared.Trigger(new(id, 0));
+        Check("editor: they run when it goes live", Live.Shared.StageMessage == "From the slide");
+        Live.Shared.Perform("hideStageMessage");
+        lib.Undo(); await Settle();
+        Check("editor: undo takes the step off", Saved().Actions.Count == 0 && Find<StepList>(w).First().Children.Count == 2);
 
         // Slides
         int n = P().Groups[0].Slides.Count;
@@ -360,6 +369,65 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task Macros(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        Macro M(Guid id) => lib.Show.Macros.First(m => m.Id == id);
+        var w = new MacroWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false };
+        w.Show();
+        int had = lib.Show.Macros.Count;
+        w.New();
+        var id = w.Chosen!.Value;
+        var box = Find<System.Windows.Controls.TextBox>(w).First(t => t.Text == "New macro");
+        box.Text = "Sermon"; w.SaveName();
+        Check("macros: a new one, named", lib.Show.Macros.Count == had + 1 && M(id).Name == "Sermon");
+        var look = lib.Show.Looks[^1]; var was = lib.CurrentLook;
+        w.StepList!.Add(SwiftEnum.Of("stageMessage", "Ten minutes"));
+        w.StepList.Add(SwiftEnum.Of("setLook", look.Id));
+        w.StepList.Add(SwiftEnum.Of("clear", "props"));
+        w.StepList.Move(1, -1);
+        w.StepList.Remove(2);
+        Check("macros: steps are added, moved and removed", M(id).Actions.Select(a => a.Case).SequenceEqual(["setLook", "stageMessage"]));
+        lib.Undo();
+        w.UpdateLayout();
+        Check("macros: undo takes back one change", M(id).Actions.Count == 3 && Find<System.Windows.Controls.TextBlock>(w).Any(t => t.Text == "Clear the overlays"));
+        lib.Redo();
+        live.Perform(SwiftEnum.Of("macro", id));
+        Check("macros: it runs its steps", lib.CurrentLook.Id == look.Id && live.StageMessage == "Ten minutes");
+        live.Perform(SwiftEnum.Of("setLook", was.Id)); live.Perform("hideStageMessage");
+
+        // The menu offers everything, and never the macro itself
+        var picked = new List<SwiftEnum>();
+        var menu = Steps.Menu(w, id, picked.Add);
+        var choices = menu.Items.OfType<System.Windows.Controls.MenuItem>().SelectMany(i => i.Items.OfType<System.Windows.Controls.MenuItem>()).ToList();
+        foreach (var c in choices.Where(c => !((string)c.Header).EndsWith('…'))) c.RaiseEvent(new(System.Windows.Controls.MenuItem.ClickEvent));
+        Check("macros: every step in the menu reads well and is saved whole", picked.Count > 25 && picked.All(a => Steps.Tag(a) != "Mac only" && !Steps.Say(a).Contains("deleted") && Json.Write(Json.Read<SwiftEnum>(Json.Write(a))) == Json.Write(a)));
+        Check("macros: none runs itself", picked.All(a => a.Case != "macro" || a.Id() != id));
+        Check("macros: the Mac's own steps are kept", Steps.Say(new SwiftEnum("sendOSC", new() { ["host"] = "x" })).StartsWith("Send OSC"));
+
+        // Two that start each other
+        var other = new Macro { Name = "Other", Actions = [SwiftEnum.Of("macro", id)] };
+        lib.EditShow(s => { s.Macros.Add(other); M(id).Actions = [SwiftEnum.Of("macro", other.Id), SwiftEnum.Of("macro", other.Id), SwiftEnum.Of("macro", other.Id)]; });
+        live.Perform(SwiftEnum.Of("macro", id));
+        Check("macros: two that start each other are stopped", live.Activity.Any(a => a.Contains("keep starting each other")));
+        Check("macros: where one runs from", Steps.Uses(id).SequenceEqual(["The Other macro"]));
+        lib.EditShow(s => { other.Actions = [SwiftEnum.Of("clearAll")]; M(id).Actions = [SwiftEnum.Of("macro", other.Id), SwiftEnum.Of("stageMessage", "Still going")]; });
+        live.Perform(SwiftEnum.Of("macro", id));
+        Check("macros: steps after one that clears still run", live.StageMessage == "Still going");
+        live.Perform("hideStageMessage");
+
+        lib.EditShow(s => M(id).Actions = [SwiftEnum.Of("setLook", was.Id), SwiftEnum.Of("wait", new JsonObject { ["_0"] = 1.5 }), SwiftEnum.Of("startTimer", lib.Show.Timers[0].Id), SwiftEnum.Of("stageMessage", "Ten minutes")]);
+        await Task.Delay(200); w.UpdateLayout();
+        var all = (FrameworkElement)w.Content;
+        Save(all, (int)all.ActualWidth, (int)all.ActualHeight, Path.Combine(folder, "macros.png"));
+        w.Delete();
+        Check("macros: deleted, and undo brings it back", lib.Show.Macros.All(m => m.Id != id));
+        lib.Undo();
+        Check("macros: undo after a delete", M(id).Actions.Count == 4);
+        w.Close();
+        lib.EditShow(s => s.Macros.RemoveAll(m => m.Id == id || m.Id == other.Id));
     }
 
     static RenderTargetBitmap Save(Visual v, int width, int height, string file)

@@ -407,13 +407,13 @@ public class MainWindow : Window
     Border Thumb(Presentation p, PlaySlide ps, Theme theme, Playlist? pl, int? item)
     {
         var s = ps.Slide;
-        var label = Ui.Text($"{ps.Index + 1}   {ps.Group.Name}{(s.Label != "" && s.Label != ps.Group.Name ? "  ·  " + s.Label : "")}", 11, Ui.OnAction, FontWeights.SemiBold);
+        var label = Ui.Text($"{ps.Index + 1}   {ps.Group.Name}{(s.Label != "" && s.Label != ps.Group.Name ? "  ·  " + s.Label : "")}{(s.Actions.Count > 0 ? "   ⚡" : "")}", 11, Ui.OnAction, FontWeights.SemiBold);
         var bar = new Border { Background = ps.Group.Color.Brush, Padding = new(6, 2, 6, 2), Child = label };
         var picture = new Border { Background = Brushes.Black, Child = CanvasView.Of(s, theme, true, true) };
         var b = new Border
         {
             BorderThickness = new(2), BorderBrush = Ui.Line, Margin = new(0, 0, 10, 10), Child = Ui.Column(picture, bar), Cursor = Cursors.Hand, Opacity = s.Enabled ? 1 : 0.35,
-            ToolTip = s.Notes == "" ? null : s.Notes,
+            ToolTip = s.Notes == "" && s.Actions.Count == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, new[] { s.Notes, Steps.Summary(s.Actions) }.Where(t => !string.IsNullOrEmpty(t))),
         };
         SizeThumb(b);
         void Go()
@@ -520,6 +520,20 @@ public class MainWindow : Window
 
     // Tools
 
+    MacroWindow? macroWindow;
+    /// Stays open beside this window, so the service can go on meanwhile.
+    void EditMacros(Guid? id = null)
+    {
+        if (macroWindow == null)
+        {
+            macroWindow = new MacroWindow(id) { Owner = this };
+            macroWindow.Closed += (_, _) => macroWindow = null;
+            macroWindow.Show();
+        }
+        else if (id is { } m) macroWindow.Choose(m);
+        macroWindow.Activate();
+    }
+
     void BuildTools()
     {
         tools.Children.Clear();
@@ -530,10 +544,13 @@ public class MainWindow : Window
         foreach (var m in Lib.Show.Macros)
         {
             var b = Ui.Button(m.Name, () => Now.Perform(SwiftEnum.Of("macro", m.Id)));
-            b.BorderBrush = m.Color.Brush; b.Margin = new(0, 0, 6, 6);
+            b.BorderBrush = m.Color.Brush; b.Margin = new(0, 0, 6, 6); b.ToolTip = Steps.Summary(m.Actions);
+            b.ContextMenu = new() { Items = { Ui.Item("Edit…", () => EditMacros(m.Id)) } };
+            if (m.Moment) liveUpdates.Add(() => { b.Background = Now.Moment == m.Id ? Ui.Accent : Ui.Raised; b.Foreground = Now.Moment == m.Id ? Ui.OnAction : Ui.Ink; });
             macros.Children.Add(b);
         }
         tools.Children.Add(macros);
+        if (editing) { var edit = Ui.Button("Edit macros…", () => EditMacros()); edit.HorizontalAlignment = HorizontalAlignment.Left; tools.Children.Add(edit); }
 
         Head("Timers");
         foreach (var d in Lib.Show.Timers)

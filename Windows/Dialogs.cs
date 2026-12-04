@@ -50,6 +50,30 @@ public static class Dialogs
         return Form(owner, title, 380, p, "OK", () => t.Text.Trim() == "" ? "Type something first." : null) ? t.Text.Trim() : null;
     }
 
+    /// Several things at once; null when cancelled.
+    public static string[]? Ask(Window owner, string title, (string Label, string Start)[] fields)
+    {
+        var p = new StackPanel();
+        var boxes = fields.Select(f => Add(p, f.Label, new TextBox { Text = f.Start })).ToList();
+        return Form(owner, title, 380, p, "OK", () => null) ? boxes.Select(b => b.Text).ToArray() : null;
+    }
+
+    public static SwiftEnum? PickSlide(Window owner, Guid presentation, int index)
+    {
+        var p = new StackPanel();
+        var all = Lib.Presentations.Where(x => x.Ordered().Count > 0).ToList();
+        var which = Add(p, "Presentation", new ComboBox { ItemsSource = all.Select(x => x.Name).ToList(), SelectedIndex = Math.Max(0, all.FindIndex(x => x.Id == presentation)) });
+        var slide = Add(p, "Slide", new ComboBox());
+        void Fill(int at)
+        {
+            slide.ItemsSource = all.ElementAtOrDefault(which.SelectedIndex)?.Ordered().Select(s => $"{s.Index + 1}   {s.Group.Name}   {s.Slide.PlainText.Split('\n')[0]}").ToList();
+            slide.SelectedIndex = Math.Clamp(at, 0, Math.Max(0, slide.Items.Count - 1));
+        }
+        Fill(index);
+        which.SelectionChanged += (_, _) => Fill(0);
+        return all.Count > 0 && Form(owner, "A slide", 460, p, "OK", () => null) ? Commands.Slide(all[which.SelectedIndex], slide.SelectedIndex + 1) : null;
+    }
+
     public static void NewSong(MainWindow owner)
     {
         var p = new StackPanel();

@@ -74,6 +74,8 @@ public class Live
     public (Guid Id, string Text)? Message { get; private set; }
     public string? StageMessage { get; private set; }
     public bool Logo { get; private set; }
+    /// The part of the service the last macro marked as one began.
+    public Guid? Moment { get; private set; }
     public bool ShowScreens { get; private set; } = true;
     public Dictionary<Guid, Guid> StageLayouts { get; } = [];
     public Dictionary<Guid, TimerRun> Timers { get; } = [];
@@ -224,7 +226,11 @@ public class Live
                 if (show.StageLayouts.Any(l => l.Id == a.Id("layout")))
                     foreach (var s in show.Screens.Where(s => s.Role == "stage" && (a.MaybeId("screen") ?? s.Id) == s.Id)) StageLayouts[s.Id] = a.Id("layout");
                 break;
-            case "macro": if (show.Macros.FirstOrDefault(m => m.Id == a.Id()) is { } mac) Run(mac.Actions); break;
+            case "macro":
+                if (show.Macros.FirstOrDefault(m => m.Id == a.Id()) is not { } mac) break;
+                if (mac.Moment) Moment = mac.Id;
+                Run(mac.Actions);
+                break;
             case "toggleProp": ToggleProp(a.Id()); break;
             case "showMessage":
                 if (show.Messages.FirstOrDefault(m => m.Id == a.Id()) is { } def)
@@ -261,8 +267,19 @@ public class Live
     static DateTime? NextService(Guid timer) => Lib.Show.Timers.FirstOrDefault(t => t.Id == timer)?.Kind == "toNextService"
         ? ServiceTime.Next(DateTime.Now, Lib.Show.ServiceTimes) : null;
 
-    /// Runs actions in order; "wait" holds the rest.
-    public async void Run(IEnumerable<SwiftEnum> actions)
+    /// Runs actions in order; "wait" holds the rest. Macros and slides that set each other off without a wait are stopped,
+    /// or they would take the app down.
+    public void Run(IEnumerable<SwiftEnum> actions)
+    {
+        if (depth >= 16) { runaway = true; Log("Stopped: these macros or slides keep starting each other"); return; }
+        depth++;
+        try { RunSteps(actions); }
+        finally { if (--depth == 0) runaway = false; }
+    }
+    int depth;
+    bool runaway;
+
+    async void RunSteps(IEnumerable<SwiftEnum> actions)
     {
         int gen = generation;
         foreach (var a in actions.ToList())
@@ -270,7 +287,8 @@ public class Live
             if (gen != generation) return;
             if (a.Case == "wait") { await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(a.Num(), 0, 86400))); continue; }
             Perform(a);
-            if (a.Case is "clearAll" or "clearToLogo") gen = generation;     // a run that clears goes on with its own actions
+            if (runaway) return;
+            gen = generation;                           // a run that clears, itself or through another macro, goes on with its own actions
         }
     }
 

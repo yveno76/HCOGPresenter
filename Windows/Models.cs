@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
@@ -208,6 +209,9 @@ public class Slide : Rec
     public RGBA? Background { get; set; }
 
     [JsonIgnore] public string PlainText => string.Join("\n", Elements.Where(e => e.Kind == "text").Select(e => e.Text));
+
+    /// The Mac app shows who set the actions up; a change here makes them the operator's.
+    public void ByOperator() { if (Extra?.ContainsKey("cuesBy") == true) Extra["cuesBy"] = JsonSerializer.SerializeToElement("you"); }
 
     /// The slide as one block of words in the theme's own box, for lower thirds.
     [JsonIgnore] public Slide Flattened
@@ -455,6 +459,9 @@ public class TimerDef : Rec
 
 public class Macro : Rec
 {
+    /// The Mac app shows who set the steps up; a change here makes them the operator's.
+    public void ByOperator() { if (Extra?.ContainsKey("stepsBy") == true) Extra["stepsBy"] = JsonSerializer.SerializeToElement("you"); }
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public RGBA Color { get; set; } = RGBA.Refresh;
