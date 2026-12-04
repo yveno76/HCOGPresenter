@@ -479,6 +479,12 @@ public class ControlSettings : Rec
     public int HttpPort { get; set; } = 57133;
 }
 
+/// What Show mode does with each part of the window, where it differs from the standard.
+public class ShowProfile : Rec
+{
+    public Dictionary<string, string> States { get; set; } = [];
+}
+
 /// Music played as a set, one track after another.
 public class AudioPlaylist : Rec
 {
@@ -506,6 +512,7 @@ public class ShowConfig : Rec
     public List<MediaRef> Media { get; set; } = [];
     public List<AudioPlaylist> AudioPlaylists { get; set; } = [];
     public MediaRef? Logo { get; set; }
+    public ShowProfile? ShowProfile { get; set; }
     public Transition SlideTransition { get; set; } = new("dissolve", 0.4);
     public Transition MediaTransition { get; set; } = new("dissolve", 0.6);
     public Dictionary<string, Guid>? TypeThemes { get; set; }

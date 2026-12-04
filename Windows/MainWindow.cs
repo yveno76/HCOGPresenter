@@ -71,6 +71,9 @@ public class MainWindow : Window
     (Guid?, int) scrolledTo;
     bool rebuildPending;
     readonly Grid columns;
+    readonly List<GridSplitter> splitters = [];
+    readonly GridLength[] widths = new GridLength[3];
+    FrameworkElement monitorsPart = null!, dockPart = null!, stripPart = null!;
     SlideEditor? editor;
 
     public MainWindow()
@@ -94,7 +97,10 @@ public class MainWindow : Window
         columns.Children.Add(Ui.At(Middle(), 1));
         columns.Children.Add(Ui.At(new Border { Background = Ui.Surface, BorderBrush = Ui.Line, BorderThickness = new(1, 1, 0, 0), Child = Ui.Scroll(tools) }, 2));
         foreach (int c in new[] { 0, 1 })
-            columns.Children.Add(Ui.At(new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent, Focusable = false }, c));
+        {
+            splitters.Add(Ui.At(new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent, Focusable = false }, c));
+            columns.Children.Add(splitters[c]);
+        }
         root.Children.Add(columns);
         Content = root;
 
@@ -147,9 +153,59 @@ public class MainWindow : Window
         var stripScroll = new ScrollViewer { Content = strip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         var m = new DockPanel();
         m.Children.Add(Ui.Dock(monitors, Dock.Top));
-        foreach (var e in new UIElement[] { dock, new Border { Background = Ui.Surface, Child = stripScroll }, foot }) m.Children.Add(Ui.Dock(e, Dock.Bottom));
+        (monitorsPart, dockPart, stripPart) = (monitors, dock, new Border { Background = Ui.Surface, Child = stripScroll });
+        foreach (var e in new UIElement[] { dock, stripPart, foot }) m.Children.Add(Ui.Dock(e, Dock.Bottom));
         m.Children.Add(slideScroll);
         return m;
+    }
+
+    // Show mode, as the church sets it up. Edit leaves everything open.
+
+    string Gate(string part) => editing ? "open" : ShowMode.State(part);
+    T Gated<T>(string part, T e) where T : UIElement
+    {
+        e.Visibility = Gate(part) == "hidden" ? Visibility.Collapsed : Visibility.Visible;
+        e.IsEnabled = Gate(part) == "open";
+        return e;
+    }
+    bool Allows(string part)
+    {
+        if (Gate(part) == "open") return true;
+        System.Media.SystemSounds.Beep.Play();
+        status.Text = $"{ShowMode.Parts.First(p => p.Key == part).Title}: turned off in Show mode";
+        return false;
+    }
+
+    void ShowColumn(int c, bool show, double min)
+    {
+        var d = columns.ColumnDefinitions[c];
+        if (show == d.MinWidth > 0) return;
+        if (!show) widths[c] = d.Width;
+        d.MinWidth = show ? min : 0;
+        d.Width = show ? widths[c] : new(0);
+        splitters[c == 0 ? 0 : 1].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void ApplyShowMode()
+    {
+        bool service = Gate("serviceTab") == "open", lib = Gate("libraryTab") == "open";
+        if (library != lib && service != lib) library = lib;            // only one of them shows
+        if (!service && !lib) library = false;
+        ShowColumn(0, service || lib, 180);
+        ShowColumn(2, new[] { "macros", "timers", "messages", "overlays", "stage" }.Any(p => Gate(p) != "hidden"), 220);
+        Gated("monitors", monitorsPart); Gated("bottomDock", dockPart); Gated("bottomDock", stripPart);
+    }
+
+    ShowModeWindow? showModeWindow;
+    /// Show mode while it is open, then back to Edit.
+    void CustomizeShow()
+    {
+        CloseEditor();
+        editing = false;
+        showModeWindow = new() { Owner = this };
+        showModeWindow.Closed += (_, _) => { showModeWindow = null; editing = true; BuildAll(); };
+        showModeWindow.Show();
+        BuildAll();
     }
 
     // Building. An edit rebuilds the lists; a live change only recolors them.
@@ -166,6 +222,7 @@ public class MainWindow : Window
         liveUpdates.Clear(); tickUpdates.Clear(); thumbs.Clear();
         if (Lib.Playlist(playlistID) == null) playlistID = Lib.CurrentPlaylist?.Id;
         if (editor != null && (!editing || !editor.Refresh())) CloseEditor();
+        ApplyShowMode();
         BuildToolbar(); BuildLeft(); if (editor == null) BuildSlides(); BuildStrip(); BuildTools(); BuildBin();
         var main = Lib.Show.Screens.FirstOrDefault(s => s.Role == "audience" && s.Enabled);
         if (main?.Id != programScreen || programHost.Child == null)
@@ -183,20 +240,22 @@ public class MainWindow : Window
         name.Margin = new(16, 0, 14, 0);
         var look = new ComboBox { ItemsSource = Lib.Show.Looks, DisplayMemberPath = "Name", SelectedItem = Lib.CurrentLook, Width = 140, Margin = new(8, 0, 0, 0), Focusable = false, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Look: what every screen shows right now" };
         look.SelectionChanged += (_, _) => { if (look.SelectedItem is Look l && l.Id != Lib.Show.LookID) Now.Perform(SwiftEnum.Of("setLook", l.Id)); };
-        toolbar.Children.Add(Ui.Dock(Ui.Row(name, Tab("Show", !editing, () => editing = false), Tab("Edit", editing, () => editing = true), look), Dock.Left));
+        toolbar.Children.Add(Ui.Dock(Ui.Row(name, Tab("Show", !editing, () => editing = false), Tab("Edit", editing, () => { showModeWindow?.Close(); editing = true; }), Gated("lookMenu", look)), Dock.Left));
 
         var outputs = new CheckBox { Content = "Outputs", IsChecked = Now.ShowScreens, Foreground = Ui.Ink, Focusable = false, ToolTip = "Show or hide every output (Ctrl+1)", VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 8, 0) };
         outputs.Click += (_, _) => Now.SetShowScreens(outputs.IsChecked == true);
         liveUpdates.Add(() => outputs.IsChecked = Now.ShowScreens);
         clock.Margin = new(4, 0, 16, 0); clock.Width = 66;
         (clock.Parent as Panel)?.Children.Remove(clock);
-        toolbar.Children.Add(Ui.Dock(Ui.Row(Ui.Button("Screens…", () => Dialogs.Screens(this), "Choose which display each screen uses, and what it shows"),
-            Ui.Button("Themes…", () => Dialogs.Themes(this)), Ui.Button("Remote…", () => Dialogs.Remote(this), "Control the slides from a phone or another computer"), outputs, clock), Dock.Right));
+        toolbar.Children.Add(Ui.Dock(Ui.Row(Gated("screensButton", Ui.Row(Ui.Button("Screens…", () => Dialogs.Screens(this), "Choose which display each screen uses, and what it shows"),
+            Ui.Button("Themes…", () => Dialogs.Themes(this)), Ui.Button("Remote…", () => Dialogs.Remote(this), "Control the slides from a phone or another computer"))), Gated("outputsSwitch", outputs), clock), Dock.Right));
 
         var clear = Ui.Row(Ui.Button("Clear all", () => Now.Perform("clearAll"), "Everything off every screen (F1)"));
+        var layers = Gated("layerClears", Ui.Row());
         foreach (var (t, l) in new[] { ("Slide", "slide"), ("Media", "media"), ("Announce", "announcements") })
-            clear.Children.Add(Ui.Button(t, () => Now.Perform(SwiftEnum.Of("clear", l)), $"Clear {t.ToLower()}"));
+            layers.Children.Add(Ui.Button(t, () => Now.Perform(SwiftEnum.Of("clear", l)), $"Clear {t.ToLower()}"));
         if (Lib.Show.Logo != null) clear.Children.Add(Ui.Button("Logo", () => Now.Perform("clearToLogo"), "Clear to the logo"));
+        clear.Children.Insert(1, layers);
         clear.Margin = new(12, 0, 0, 0);
         var middle = Ui.Row(Ui.Button("◀", () => Now.Perform("previous"), "Previous slide (left arrow)"),
             Ui.Button("NEXT  ▶", () => Now.Perform("next"), "Next slide (space)", true), Ui.Button("▶▶", () => Now.Perform("nextItem"), "Next playlist item (Ctrl+down)"), clear);
@@ -216,7 +275,7 @@ public class MainWindow : Window
     void BuildLeft()
     {
         left.Children.Clear();
-        var tabs = Ui.Row(Tab("Service", !library, () => library = false), Tab("Library", library, () => library = true));
+        var tabs = Ui.Row(Gated("serviceTab", Tab("Service", !library, () => library = false)), Gated("libraryTab", Tab("Library", library, () => library = true)));
         tabs.Margin = new(10, 8, 10, 8);
         left.Children.Add(tabs);
         if (library) BuildLibrary(); else BuildService();
@@ -233,7 +292,7 @@ public class MainWindow : Window
     {
         var pick = new ComboBox { ItemsSource = Lib.Show.Playlists.AsEnumerable().Reverse().ToList(), DisplayMemberPath = "Name", SelectedItem = Lib.Playlist(playlistID), Margin = new(10, 0, 10, 8), Focusable = false };
         pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is Playlist p && p.Id != playlistID) { Focus(p.Id, null); presentationID = null; BuildAll(); } };
-        left.Children.Add(pick);
+        left.Children.Add(Gated("switchPlaylist", pick));
         if (editing)
         {
             var row = new WrapPanel { Margin = new(10, 0, 6, 8) };
@@ -285,7 +344,7 @@ public class MainWindow : Window
         add.Children.Add(Ui.Button("New song", () => Dialogs.NewSong(this), "Paste lyrics (Ctrl+Shift+N)"));
         add.Children.Add(Ui.Button("Scripture", () => Dialogs.Scripture(this), "Look up a passage (Ctrl+Shift+B)"));
         add.Children.Add(Ui.Button("Import", () => Dialogs.Import(this), "Bring in presentations saved from ProPresenter"));
-        left.Children.Add(add);
+        left.Children.Add(Gated("editLibrary", add));
         left.Children.Add(list);
         FillLibrary(list);
     }
@@ -304,12 +363,12 @@ public class MainWindow : Window
             {
                 var row = LeftRow(p.Name, p.Id == presentationID, () => OpenAlone(p));
                 row.ContextMenu = new();
-                row.ContextMenu.Items.Add(Ui.Item("Add to service", () => AddToService(p)));
-                row.ContextMenu.Items.Add(Ui.Item("Rename…", () => { if (Dialogs.Ask(this, "Rename", "Name", p.Name) is { } n) Lib.Edit(p, () => p.Name = n); }));
-                row.ContextMenu.Items.Add(Ui.Item("Delete", () =>
+                row.ContextMenu.Items.Add(Gated("editPlaylist", Ui.Item("Add to service", () => AddToService(p))));
+                row.ContextMenu.Items.Add(Gated("editLibrary", Ui.Item("Rename…", () => { if (Dialogs.Ask(this, "Rename", "Name", p.Name) is { } n) Lib.Edit(p, () => p.Name = n); })));
+                row.ContextMenu.Items.Add(Gated("editLibrary", Ui.Item("Delete", () =>
                 {
                     if (MessageBox.Show(this, $"Delete \"{p.Name}\"? It also comes out of every service. Ctrl+Z brings it back.", App.Title, MessageBoxButton.OKCancel) == MessageBoxResult.OK) Lib.Delete(p);
-                }));
+                })));
                 list.Children.Add(row);
             }
         }
@@ -346,6 +405,7 @@ public class MainWindow : Window
     public void OpenNew(Presentation p) { library = true; OpenAlone(p); }
     void Fire(Playlist pl, int item, int slide)
     {
+        if (!Allows("fireSlides")) return;
         if (pl.Items[item].PresentationID != null) Focus(pl.Id, item);
         Now.Perform(new SwiftEnum("triggerPlaylistItem", new() { ["playlist"] = pl.Id.ToString(), ["item"] = item, ["slide"] = slide }));
     }
@@ -422,7 +482,7 @@ public class MainWindow : Window
         void Go()
         {
             if (pl != null) { Fire(pl, item!.Value, ps.Index); return; }
-            Now.Trigger(new(p.Id, ps.Index));
+            if (Allows("fireSlides")) Now.Trigger(new(p.Id, ps.Index));
         }
         // Show fires on a click. Edit needs a double-click to open the slide, so editing never changes the screens.
         b.MouseLeftButtonDown += (_, e) => { if (!editing) Go(); else if (e.ClickCount == 2) EditSlide(p, s); };
@@ -579,9 +639,18 @@ public class MainWindow : Window
     void BuildTools()
     {
         tools.Children.Clear();
-        void Head(string s) { var h = Ui.Caps(s); h.Margin = new(0, tools.Children.Count == 0 ? 0 : 18, 0, 8); tools.Children.Add(h); }
+        StackPanel part = null!;
+        void Head(string s, string? gate = null)
+        {
+            part = new() { Margin = new(0, 0, 0, 18) };
+            if (gate != null) Gated(gate, part);
+            var h = Ui.Caps(part.IsEnabled || part.Visibility != Visibility.Visible ? s : s + " (locked)");
+            h.Margin = new(0, 0, 0, 8);
+            part.Children.Add(h);
+            tools.Children.Add(part);
+        }
 
-        Head("Macros");
+        Head("Macros", "macros");
         var macros = new WrapPanel();
         foreach (var m in Lib.Show.Macros)
         {
@@ -591,17 +660,17 @@ public class MainWindow : Window
             if (m.Moment) liveUpdates.Add(() => { b.Background = Now.Moment == m.Id ? Ui.Accent : Ui.Raised; b.Foreground = Now.Moment == m.Id ? Ui.OnAction : Ui.Ink; });
             macros.Children.Add(b);
         }
-        tools.Children.Add(macros);
-        if (editing) { var edit = Ui.Button("Edit macros…", () => EditMacros()); edit.HorizontalAlignment = HorizontalAlignment.Left; tools.Children.Add(edit); }
+        part.Children.Add(macros);
+        if (editing) { var edit = Ui.Button("Edit macros…", () => EditMacros()); edit.HorizontalAlignment = HorizontalAlignment.Left; part.Children.Add(edit); }
 
-        Head("Timers");
+        Head("Timers", "timers");
         foreach (var d in Lib.Show.Timers)
         {
             var value = Ui.Text("", 20, Ui.Ink, FontWeights.SemiBold);
             void Show() { double v = Now.TimerValue(d); value.Text = Live.Format(v); value.Foreground = v < 0 ? Ui.Danger : Ui.Ink; }
             tickUpdates.Add(Show); Show();
             value.Margin = new(0, 0, 10, 0);
-            tools.Children.Add(Ui.Text(d.Name, 12, Ui.Muted));
+            part.Children.Add(Ui.Text(d.Name, 12, Ui.Muted));
             var row = Ui.Row(value, Ui.Button("Start", () => Now.Perform(SwiftEnum.Of("startTimer", d.Id))), Ui.Button("Stop", () => Now.Perform(SwiftEnum.Of("stopTimer", d.Id))),
                 Ui.Button("Reset", () => Now.Perform(SwiftEnum.Of("resetTimer", d.Id))));
             if (editing && d.Kind == "countdown")
@@ -610,15 +679,15 @@ public class MainWindow : Window
                     if (Dialogs.Ask(this, d.Name, "Minutes", (d.Duration / 60).ToString("0.##")) is { } s && double.TryParse(s, out var min) && min is > 0 and < 1440) Lib.EditShow(_ => d.Duration = min * 60);
                 }));
             row.Margin = new(0, 2, 0, 10);
-            tools.Children.Add(row);
+            part.Children.Add(row);
         }
 
-        Head("Messages");
+        Head("Messages", "messages");
         foreach (var m in Lib.Show.Messages)
         {
-            tools.Children.Add(Ui.Text(m.Name, 12, Ui.Muted));
+            part.Children.Add(Ui.Text(m.Name, 12, Ui.Muted));
             var boxes = m.Fields().Select(f => (f.Name, Box: new TextBox { Text = f.Start, ToolTip = f.Name, Margin = new(0, 2, 0, 4) })).ToList();
-            foreach (var (_, box) in boxes) tools.Children.Add(box);
+            foreach (var (_, box) in boxes) part.Children.Add(box);
             var show = Ui.Button("Show", () => Now.Perform(new SwiftEnum("showMessage", new()
             {
                 ["_0"] = m.Id.ToString(), ["_1"] = JsonSerializer.SerializeToNode(boxes.ToDictionary(b => b.Name, b => b.Box.Text)),
@@ -626,10 +695,10 @@ public class MainWindow : Window
             liveUpdates.Add(() => show.BorderBrush = Now.Message?.Id == m.Id ? Ui.Program : Ui.Line);
             var row = Ui.Row(show, Ui.Button("Hide", () => Now.Perform("hideMessage")));
             row.Margin = new(0, 0, 0, 10);
-            tools.Children.Add(row);
+            part.Children.Add(row);
         }
 
-        Head("Overlays");
+        Head("Overlays", "overlays");
         var overlays = new WrapPanel();
         foreach (var p in Lib.Show.Props)
         {
@@ -637,19 +706,24 @@ public class MainWindow : Window
             liveUpdates.Add(() => b.BorderBrush = Now.Props.Contains(p.Id) ? Ui.Program : Ui.Line);
             overlays.Children.Add(b);
         }
-        tools.Children.Add(overlays);
+        part.Children.Add(overlays);
 
-        Head("Stage message");
+        Head("Stage message", "stage");
         var text = new TextBox { Text = Now.StageMessage ?? "", Margin = new(0, 0, 0, 6) };
-        tools.Children.Add(text);
-        tools.Children.Add(Ui.Row(Ui.Button("Show", () => Now.Perform(SwiftEnum.Of("stageMessage", text.Text))), Ui.Button("Hide", () => Now.Perform("hideStageMessage"))));
-        if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); tools.Children.Add(edit); }
+        part.Children.Add(text);
+        part.Children.Add(Ui.Row(Ui.Button("Show", () => Now.Perform(SwiftEnum.Of("stageMessage", text.Text))), Ui.Button("Hide", () => Now.Perform("hideStageMessage"))));
+        if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); part.Children.Add(edit); }
 
         if (!editing) return;
         Head("Library");
         var backups = Ui.Button("Backups…", () => Dialogs.Backups(this), "Put the slides and settings back to an earlier day");
         backups.HorizontalAlignment = HorizontalAlignment.Left;
-        tools.Children.Add(backups);
+        part.Children.Add(backups);
+
+        Head("Show mode");
+        var custom = Ui.Button("Customize…", CustomizeShow, "Choose what the operator sees in Show mode");
+        custom.HorizontalAlignment = HorizontalAlignment.Left;
+        part.Children.Add(custom);
     }
 
     // Keeping up with what is live
@@ -698,11 +772,11 @@ public class MainWindow : Window
             (Key.Left or Key.PageUp, false, false) => () => Now.Perform("previous"),
             (Key.Down, true, false) => () => Now.Perform("nextItem"),
             (Key.Up, true, false) => () => Now.Perform("previousItem"),
-            (Key.D1, true, false) => () => Now.SetShowScreens(!Now.ShowScreens),
+            (Key.D1, true, false) => () => { if (Allows("outputsSwitch")) Now.SetShowScreens(!Now.ShowScreens); },
             (Key.Z, true, false) => Lib.Undo,
             (Key.Y, true, false) or (Key.Z, true, true) => Lib.Redo,
-            (Key.N, true, true) => () => Dialogs.NewSong(this),
-            (Key.B, true, true) => () => Dialogs.Scripture(this),
+            (Key.N, true, true) => () => { if (Allows("libraryTab") && Allows("editLibrary")) Dialogs.NewSong(this); },
+            (Key.B, true, true) => () => { if (Allows("libraryTab") && Allows("editLibrary")) Dialogs.Scripture(this); },
             _ => null,
         };
         if (a == null) return;

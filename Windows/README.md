@@ -40,4 +40,4 @@ Video and music playback and real display outputs need checking by hand.
 - Editors for overlays and messages, and macro steps that send MIDI, OSC or other commands to other equipment
 - Chords, the band's playback and other screens on the stage display, text build animations, glow, gradient and line box effects, scrolling text and lower third designs
 - Videos inside a slide and video theme backgrounds (a placeholder shows instead)
-- The sound mixer and choice of sound output, finding missing media, moving the library, the changes list and customizing Show mode
+- The sound mixer and choice of sound output, finding missing media, moving the library, and the changes list

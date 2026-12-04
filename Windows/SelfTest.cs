@@ -107,6 +107,7 @@ public static class SelfTest
         await Macros(folder);
         await Stage(folder);
         await Music(folder);
+        await Customize(folder, w);
         await Remote(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -443,6 +444,63 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task Customize(string folder, MainWindow w)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var main = (FrameworkElement)w.Content;
+        System.Windows.Controls.Button? B(string title, DependencyObject? at = null) => Find<System.Windows.Controls.Button>(at ?? w).FirstOrDefault(b => Equals(b.Content, title));
+        bool Seen(string title) => B(title)?.IsVisible == true;
+        void Click(System.Windows.Controls.Button b) => b.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        bool Text(string s) => Find<System.Windows.Controls.TextBlock>(w).Any(t => t.IsVisible && t.Text == s);
+        async Task Settle() { await Task.Delay(250); w.UpdateLayout(); }
+        void Set(string key, string state) => lib.EditShow(s => ShowMode.Set(s.ShowProfile!, ShowMode.Parts.First(p => p.Key == key), state));
+        live.Perform("clearAll");
+        w.ShowState(false, false); await Settle();
+        Check("show mode: a library made here shows everything", ShowMode.Parts.All(p => ShowMode.State(p.Key) == "open") && Seen("Screens…") && Seen("Music…") && Text("TIMERS"));
+
+        lib.EditShow(s => s.ShowProfile!.States["ask"] = "open");
+        w.ShowState(true, false); await Settle();
+        Click(B("Customize…")!); await Settle();
+        var c = Application.Current.Windows.OfType<ShowModeWindow>().Single();
+        c.Left = c.Top = -20000;
+        Click(B("Slides only", c)!); await Settle();
+        Check("show mode: slides only hides the rest", !Seen("Screens…") && !Seen("Music…") && !Text("TIMERS") && Text("MESSAGES") && Text("PROGRAM"));
+        Check("show mode: next and clear all stay", Seen("NEXT  ▶") && Seen("Clear all"));
+        Check("show mode: parts only the Mac has are kept", lib.Show.ShowProfile!.States is { Count: 1 } st && st["ask"] == "open");
+        Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, "show-mode.png"));
+        Save(main, (int)main.ActualWidth, (int)main.ActualHeight, Path.Combine(folder, "window-slides-only.png"));
+        c.Close(); await Settle();
+        Check("show mode: edit has everything, and comes back after customizing", Seen("Customize…") && Seen("Screens…") && Seen("Music…") && Text("TIMERS"));
+
+        w.ShowState(false, false);
+        Set("timers", "locked"); Set("fireSlides", "locked"); await Settle();
+        Check("show mode: a locked part shows but doesn't work", Text("TIMERS (LOCKED)") && B("Start") is { IsVisible: true, IsEnabled: false });
+        // A slide's picture, under the label that names it
+        var slide = Find<System.Windows.Controls.Border>(w).First(b => b.Cursor == System.Windows.Input.Cursors.Hand && b.IsVisible && b.ActualHeight > 100 && b.ActualWidth > 200);
+        void Press(UIElement e) => e.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+        Press(slide);
+        bool held = live.Slide == null && live.Announcement == null;
+        live.Perform("next");
+        Check("show mode: with clicks locked, next still works", held && live.Slide != null);
+        live.Perform("clearAll");
+        Set("fireSlides", "open"); await Settle();
+        slide = Find<System.Windows.Controls.Border>(w).First(b => b.Cursor == System.Windows.Input.Cursors.Hand && b.IsVisible && b.ActualHeight > 100 && b.ActualWidth > 200);
+        Press(slide);
+        Check("show mode: unlocked, a click shows the slide", live.Slide != null || live.Announcement != null);
+        live.Perform("clearAll");
+
+        foreach (var k in new[] { "serviceTab", "libraryTab", "macros", "timers", "messages", "overlays", "stage" }) Set(k, "hidden");
+        await Settle();
+        Check("show mode: an empty side gives its room to the slides", !Text("MACROS") && slide.IsVisible == false && Find<System.Windows.Controls.ScrollViewer>(w).Any(v => v.IsVisible && v.ActualWidth > main.ActualWidth - 20));
+        w.ShowState(true, false); await Settle();
+        Check("show mode: and gets it back in edit", Text("MACROS") && B("Customize…")!.IsVisible);
+        Set("serviceTab", "open");
+        w.ShowState(false, true); await Settle();
+        Check("show mode: a profile the Mac app wrote reads the same", Json.Read<ShowConfig>("{\"showProfile\":{\"states\":{\"timers\":\"locked\",\"new\":\"odd\"}}}").ShowProfile!.States["timers"] == "locked");
+        lib.EditShow(s => s.ShowProfile = ShowMode.Everything());
+        await Settle();
     }
 
     /// A silent sound file.

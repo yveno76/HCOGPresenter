@@ -101,6 +101,7 @@ public class Store
         if (Show.Looks.Count == 0) Show.Looks = [new Look { Name = "Service" }];
         if (Show.Looks.All(l => l.Id != Show.LookID)) Show.LookID = Show.Looks[0].Id;
         if (Show.StageLayouts.Count == 0) Show.StageLayouts = d.StageLayouts;
+        Show.ShowProfile ??= ShowMode.Everything();                     // the Mac app always writes one
     }
 
     /// Media paths are absolute. One into another computer's copy of this library (a Mac's /Users/.../Media/loop.mp4)
