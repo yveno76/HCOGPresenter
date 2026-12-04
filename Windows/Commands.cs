@@ -11,6 +11,7 @@ namespace CueScreens;
 ///     slide <n> | item <n> [slide <m>]                         bible <reference>
 ///     message <name> key=value;key=value | hide message        stage <text> | stage layout <name> | hide stage
 ///     timer start|stop|reset|restart <name>                    pause | play
+///     music <playlist>|next|stop                               next track
 ///
 /// Capitals don't matter. A name matches whole first, then by how it starts; an id always matches.
 public static class Commands
@@ -51,7 +52,7 @@ public static class Commands
                 var target = Regex.Replace(rest[3..].Trim(), "^the ", "", RegexOptions.IgnoreCase);
                 var inner = Parse(target);
                 return inner.Length > 0 || target == "" ? inner : [SwiftEnum.Of("triggerGroup", new JsonObject { ["name"] = target })];
-            case "next" or "go": return lower switch { "" or "slide" => [A("next")], "item" or "song" => [A("nextItem")], _ => [] };
+            case "next" or "go": return lower switch { "" or "slide" => [A("next")], "item" or "song" => [A("nextItem")], "track" => [A("nextTrack")], _ => [] };
             case "prev" or "previous" or "back": return lower switch { "" or "slide" => [A("previous")], "item" or "song" => [A("previousItem")], _ => [] };
             case "clear":
                 return lower switch
@@ -68,6 +69,14 @@ public static class Commands
                     _ => [],
                 };
             case "logo": return rest == "" ? [A("clearToLogo")] : [];
+            case "skip": return lower == "track" ? [A("nextTrack")] : [];
+            case "music" or "audio":
+                return lower switch
+                {
+                    "next" or "skip" => [A("nextTrack")],
+                    "stop" or "off" or "fade" or "fade out" => [A("stopAudio")],
+                    _ => With(Find(show.AudioPlaylists, rest, p => p.Name, p => p.Id), p => SwiftEnum.Of("playAudioPlaylist", p.Id)),
+                };
             case "stop" when lower is "music" or "the music": return [A("stopAudio")];
             case "bible" or "scripture" or "verse":
                 try

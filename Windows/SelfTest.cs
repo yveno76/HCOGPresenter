@@ -106,6 +106,7 @@ public static class SelfTest
         await Editor(folder, w, holy.Id);
         await Macros(folder);
         await Stage(folder);
+        await Music(folder);
         await Remote(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -442,6 +443,90 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    /// A silent sound file.
+    static string Silence(string folder, string name, double seconds)
+    {
+        int bytes = (int)(8000 * seconds) * 2;
+        var f = Path.Combine(folder, name);
+        using var w = new BinaryWriter(File.Create(f));
+        w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
+        w.Write(8000); w.Write(16000); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(bytes); w.Write(new byte[bytes]);
+        return f;
+    }
+
+    static async Task Music(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var dir = Path.Combine(folder, "music");
+        Directory.CreateDirectory(dir);
+        var w = new MusicWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false };
+        w.Show();
+        w.New();
+        var id = w.Chosen!.Value;
+        AudioPlaylist P() => lib.Show.AudioPlaylists.First(p => p.Id == id);
+        Find<System.Windows.Controls.TextBox>(w).First(t => t.Text == "New playlist").Text = "Walk-in"; w.SaveName();
+        w.Add([Silence(dir, "One.wav", 3), Silence(dir, "Two.wav", 3), Silence(dir, "Three.wav", 60), Path.Combine(dir, "Notes.txt")]);
+        Check("music: a playlist takes only music", P().Name == "Walk-in" && P().Tracks.Count == 3);
+        w.Move(2, -1); bool moved = P().Tracks[1].Name == "Three.wav";
+        lib.Undo();
+        Check("music: songs move, and undo puts them back", moved && P().Tracks[1].Name == "Two.wav");
+        string Playing() => live.Audio?.Ref.Name ?? "";
+        async Task<bool> Until(Func<bool> done, double seconds) { for (var end = DateTime.Now.AddSeconds(seconds); DateTime.Now < end; await Task.Delay(50)) if (done()) return true; return done(); }
+        var start = SwiftEnum.Of("playAudioPlaylist", id);
+
+        lib.EditShow(_ => P().Crossfade = 1);
+        live.Perform(start);
+        Check("music: it starts with the first song", Playing() == "One.wav" && live.MusicPlaylist == id);
+        var one = live.Audio!;
+        bool opened = await Until(() => one.Length > 0, 8);
+        Check("music: Windows can play it", opened && one.Length is > 2.9 and < 3.1);
+        Check("music: the next song starts before the last one ends", await Until(() => Playing() == "Two.wav", 6) && one.Left is > 0.2 and < 1.2);
+        w.UpdateLayout();
+        live.Perform("pauseMedia");
+        var two = live.Audio!;
+        await Task.Delay(3500);
+        Check("music: a paused song stays", live.Audio == two && MusicWindow.Playing().EndsWith("(paused)"));
+        live.Perform("resumeMedia");
+        Check("music: and carries on", await Until(() => Playing() == "Three.wav", 6));
+        live.Perform("nextTrack");
+        Check("music: repeat goes back to the first song", Playing() == "One.wav");
+        await Task.Delay(400);
+        Save(w, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "music.png"));
+        var main = (FrameworkElement)Application.Current.Windows.OfType<MainWindow>().First().Content;
+        Save(main, (int)main.ActualWidth, (int)main.ActualHeight, Path.Combine(folder, "window-music.png"));
+
+        // Changes while it plays
+        lib.EditShow(_ => P().Tracks.RemoveAt(0));
+        live.Perform("nextTrack");
+        Check("music: taking out the song that is playing leaves the next one next", Playing() == "Two.wav");
+        lib.EditShow(_ => P().Loop = false);
+        live.Perform("nextTrack"); live.Perform("nextTrack");
+        Check("music: without repeat it ends after the last song", live.Audio == null && live.MusicPlaylist == null);
+        lib.EditShow(_ => { P().Loop = true; P().Shuffle = true; P().Tracks.AddRange(Enumerable.Range(0, 4).Select(i => MediaRef.From(Silence(dir, $"S{i}.wav", 60))!)); });
+        live.Perform(start);
+        var order = new List<string> { Playing() };
+        for (int i = 1; i < 12; i++) { live.Perform("nextTrack"); order.Add(Playing()); }
+        Check("music: shuffle plays every song once each time through, and none twice running", order.Take(6).Distinct().Count() == 6 && order.Skip(6).Distinct().Count() >= 5 && order.Zip(order.Skip(1)).All(p => p.First != p.Second));
+        live.Perform(SwiftEnum.Of("playMedia", P().Tracks[0]));
+        Check("music: one song on its own ends the playlist", live.MusicPlaylist == null && live.Audio != null);
+
+        // Songs that can't play
+        File.WriteAllText(Path.Combine(dir, "Bad.wav"), "not music");
+        lib.EditShow(_ => { P().Shuffle = false; P().Tracks = [MediaRef.From(Path.Combine(dir, "Gone.wav"))!, MediaRef.From(Path.Combine(dir, "Bad.wav"))!, MediaRef.From(Path.Combine(dir, "Three.wav"))!]; });
+        live.Perform(start);
+        Check("music: songs that are missing or damaged are skipped", await Until(() => Playing() == "Three.wav", 8));
+        lib.EditShow(_ => P().Tracks.RemoveAt(2));
+        live.Perform(start);
+        Check("music: with nothing to play it stops", await Until(() => live.Audio == null, 8) && live.Activity.Any(a => a.Contains("Nothing in Walk-in")));
+
+        Check("music: commands", Commands.Parse("music walk")[0].Id() == id && Commands.Parse("music next")[0].Case == "nextTrack" && Commands.Parse("next track")[0].Case == "nextTrack" && Commands.Parse("music stop")[0].Case == "stopAudio");
+        Check("music: it is saved as the Mac app does", JsonNode.Parse(Json.Write(lib.Show))!["audioPlaylists"]![0]!["crossfade"] != null);
+        live.Perform("clearAll");
+        w.Delete();
+        Check("music: a deleted playlist is gone", lib.Show.AudioPlaylists.Count == 0);
+        w.Close();
     }
 
     static async Task Stage(string folder)

@@ -15,6 +15,7 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 - Windows: a macro editor, and steps that run when a slide goes live. Macros that keep starting each other are stopped.
 - Windows: a stage layout editor, and a choice of layout for each stage screen and look.
 - Windows: a daily backup of slides and settings, in the Mac app's format, and a way to restore one.
+- Windows: music playlists with crossfades, shuffle and repeat.
 
 ## 0.2.0 - 2026-12-01
 

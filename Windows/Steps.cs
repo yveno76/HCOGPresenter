@@ -67,6 +67,8 @@ public static class Steps
             case "resetTimer": return $"Reset {Timer()}";
             case "playMedia": return $"Play {a.As<MediaRef>()?.Name}";
             case "stopAudio": return "Fade out the music";
+            case "playAudioPlaylist": return $"Play the {Show.AudioPlaylists.FirstOrDefault(p => p.Id == a.Id())?.Name ?? "(deleted)"} music";
+            case "nextTrack": return "Skip to the next song in the music";
             case "pauseMedia": return "Pause the media";
             case "resumeMedia": return "Resume the media";
             case "wait": return $"Wait {a.Num():0.##} {(a.Num() == 1 ? "second" : "seconds")}";
@@ -110,7 +112,8 @@ public static class Steps
         Sub("Look", Show.Looks.Select(l => Plain(SwiftEnum.Of("setLook", l.Id))));
         Sub("Slides", [Plain(A("next")), Plain(A("previous")), Plain(A("nextItem")), Plain(A("previousItem")),
             Ask("Jump to a section…", SwiftEnum.Of("triggerGroup", new JsonObject { ["name"] = "Chorus" })), .. first == null ? [] : new[] { Ask("A slide…", Commands.Slide(first, 1)) }]);
-        Sub("Media", [.. Show.Media.Select(m => Plain(SwiftEnum.Of("playMedia", m))), Plain(A("pauseMedia")), Plain(A("resumeMedia")), Plain(A("stopAudio"))]);
+        Sub("Media", [.. Show.Media.Select(m => Plain(SwiftEnum.Of("playMedia", m))), Plain(A("pauseMedia")), Plain(A("resumeMedia"))]);
+        Sub("Music", [.. Show.AudioPlaylists.Select(p => Plain(SwiftEnum.Of("playAudioPlaylist", p.Id))), Plain(A("nextTrack")), Plain(A("stopAudio"))]);
         Sub("Stage", [.. Show.StageLayouts.Select(l => Plain(SwiftEnum.Of("setStageLayout", new JsonObject { ["layout"] = l.Id.ToString().ToUpperInvariant() }))),
             Ask("Stage message…", SwiftEnum.Of("stageMessage", "")), Plain(A("hideStageMessage"))]);
         Sub("Timer", Show.Timers.SelectMany(t => new[] { "startTimer", "stopTimer", "resetTimer" }.Select(v => Plain(SwiftEnum.Of(v, t.Id)))));

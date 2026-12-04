@@ -133,10 +133,13 @@ public class MainWindow : Window
         var binHead = new DockPanel { Background = Ui.Header, Height = 32 };
         binHead.Children.Add(Ui.Dock(Ui.Row(
             Ui.Button("Add media…", AddMedia, "Pictures, videos and music"), Ui.Button("Pause", () => Now.Perform("pauseMedia")),
-            Ui.Button("Play", () => Now.Perform("resumeMedia")), Ui.Button("Stop music", () => Now.Perform("stopAudio"))), Dock.Right));
+            Ui.Button("Play", () => Now.Perform("resumeMedia")), Ui.Button("Stop music", () => Now.Perform("stopAudio")),
+            Ui.Button("Music…", () => EditMusic(), "Music playlists, for before and after the service")), Dock.Right));
         var mediaTitle = Ui.Caps("Media");
         mediaTitle.Margin = new(14, 0, 0, 0);
-        binHead.Children.Add(mediaTitle);
+        binHead.Children.Add(Ui.Dock(mediaTitle, Dock.Left));
+        music.Margin = new(16, 0, 8, 0); music.VerticalAlignment = VerticalAlignment.Center;
+        binHead.Children.Add(music);
         var dock = new DockPanel { Height = 150, Background = Ui.Surface };
         dock.Children.Add(Ui.Dock(binHead, Dock.Top));
         dock.Children.Add(Ui.Scroll(bin));
@@ -502,6 +505,19 @@ public class MainWindow : Window
     void BuildBin()
     {
         bin.Children.Clear();
+        foreach (var p in Lib.Show.AudioPlaylists)
+        {
+            var count = Ui.Text(p.Tracks.Count == 1 ? "1 song" : $"{p.Tracks.Count} songs", 11, Ui.Muted);
+            var name = Ui.Text("♪ " + p.Name, 13, Ui.Ink, FontWeights.SemiBold);
+            name.MaxWidth = 104;
+            var words = Ui.Column(name, count);
+            words.VerticalAlignment = VerticalAlignment.Center; words.Margin = new(8, 0, 8, 0);
+            var b = new Border { Child = new Border { Background = Ui.Raised, Width = 120, Height = 67, Child = words }, Margin = new(0, 0, 8, 6), BorderThickness = new(2), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top, ToolTip = "Click to play this playlist" };
+            b.MouseLeftButtonDown += (_, _) => Now.Perform(SwiftEnum.Of("playAudioPlaylist", p.Id));
+            b.ContextMenu = new() { Items = { Ui.Item("Next song", () => Now.Perform("nextTrack")), Ui.Item("Edit…", () => EditMusic(p.Id)) } };
+            liveUpdates.Add(() => b.BorderBrush = Now.MusicPlaylist == p.Id ? Ui.Program : Brushes.Transparent);
+            bin.Children.Add(b);
+        }
         foreach (var m in Lib.Show.Media)
         {
             var pic = new MediaView(m, null) { Width = 120, Height = 67 };
@@ -515,11 +531,12 @@ public class MainWindow : Window
             liveUpdates.Add(() => b.BorderBrush = m.ShowsSame(Now.Media?.Ref) || m.ShowsSame(Now.Audio?.Ref) ? Ui.Program : Brushes.Transparent);
             bin.Children.Add(b);
         }
-        if (Lib.Show.Media.Count == 0) bin.Children.Add(Ui.Text("Add pictures, videos and music, then click one to play it.", 12, Ui.Subtle));
+        if (bin.Children.Count == 0) bin.Children.Add(Ui.Text("Add pictures, videos and music, then click one to play it.", 12, Ui.Subtle));
     }
 
     // Tools
 
+    readonly TextBlock music = Ui.Text("", 12, Ui.Muted);
     MacroWindow? macroWindow;
     /// Stays open beside this window, so the service can go on meanwhile.
     void EditMacros(Guid? id = null)
@@ -532,6 +549,19 @@ public class MainWindow : Window
         }
         else if (id is { } m) macroWindow.Choose(m);
         macroWindow.Activate();
+    }
+
+    MusicWindow? musicWindow;
+    void EditMusic(Guid? id = null)
+    {
+        if (musicWindow == null)
+        {
+            musicWindow = new MusicWindow(id) { Owner = this };
+            musicWindow.Closed += (_, _) => musicWindow = null;
+            musicWindow.Show();
+        }
+        else if (id is { } p) musicWindow.Choose(p);
+        musicWindow.Activate();
     }
 
     Window? stageWindow;
@@ -653,6 +683,7 @@ public class MainWindow : Window
     {
         clock.Text = Now.Now.ToString("h:mm:ss", CultureInfo.InvariantCulture);
         foreach (var u in tickUpdates) u();
+        music.Text = MusicWindow.Playing() is { Length: > 0 } s ? "♪ " + s : "";
     }
 
     void OnKey(object sender, KeyEventArgs e)

@@ -479,6 +479,17 @@ public class ControlSettings : Rec
     public int HttpPort { get; set; } = 57133;
 }
 
+/// Music played as a set, one track after another.
+public class AudioPlaylist : Rec
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Music";
+    public List<MediaRef> Tracks { get; set; } = [];
+    public bool Shuffle { get; set; }
+    public bool Loop { get; set; } = true;
+    public double Crossfade { get; set; } = 3;          // seconds each track overlaps the next
+}
+
 public class ShowConfig : Rec
 {
     public ControlSettings Control { get; set; } = new();
@@ -493,6 +504,7 @@ public class ShowConfig : Rec
     public List<TimerDef> Timers { get; set; } = [];
     public List<Macro> Macros { get; set; } = [];
     public List<MediaRef> Media { get; set; } = [];
+    public List<AudioPlaylist> AudioPlaylists { get; set; } = [];
     public MediaRef? Logo { get; set; }
     public Transition SlideTransition { get; set; } = new("dissolve", 0.4);
     public Transition MediaTransition { get; set; } = new("dissolve", 0.6);

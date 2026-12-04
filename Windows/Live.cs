@@ -13,7 +13,8 @@ public class Playing
     public event Action? Ready;
     readonly DispatcherTimer? trim;
 
-    public Playing(MediaRef m, Action? ended = null)
+    /// `once` plays it through a single time whatever the file is set to do at its end, as a playlist does.
+    public Playing(MediaRef m, Action? ended = null, bool once = false)
     {
         Ref = m;
         if (m.Kind is not ("video" or "audio")) return;
@@ -21,13 +22,13 @@ public class Playing
         var player = Player = new() { Volume = m.Muted ? 0 : Math.Clamp(a.Volume, 0, 1) };
         void End()
         {
-            if (m.EndBehavior == "loop") { player.Position = TimeSpan.FromSeconds(a.InPoint); player.Play(); }
+            if (!once && m.EndBehavior == "loop") { player.Position = TimeSpan.FromSeconds(a.InPoint); player.Play(); }
             else if (m.EndBehavior == "hold" && m.Kind == "video") player.Pause();
             else ended?.Invoke();
         }
         player.MediaOpened += (_, _) => Ready?.Invoke();
         player.MediaEnded += (_, _) => End();
-        player.MediaFailed += (_, e) => { Live.Shared.Log($"{m.Name} can't be played: {e.ErrorException?.Message}"); Ready?.Invoke(); };
+        player.MediaFailed += (_, e) => { Live.Shared.Log($"{m.Name} can't be played: {e.ErrorException?.Message}"); Failed = true; Ready?.Invoke(); if (m.Kind == "audio") ended?.Invoke(); };
         player.Open(new Uri(m.Path, UriKind.Absolute));
         if (a.InPoint > 0) player.Position = TimeSpan.FromSeconds(a.InPoint);
         player.SpeedRatio = Math.Clamp(a.Speed, 0.1, 4);
@@ -40,20 +41,44 @@ public class Playing
         player.Play();
     }
 
+    /// Seconds still to play, once the file has opened.
+    public double? Left => Length is { } l ? Math.Max(0, (Ref.Adjust?.OutPoint ?? l) - Player!.Position.TotalSeconds) / Player.SpeedRatio : null;
+    public double? Length => Player?.NaturalDuration is { HasTimeSpan: true } d ? d.TimeSpan.TotalSeconds : null;
+    public bool Paused { get; private set; }
+    public bool Failed { get; private set; }
+
+    public void Pause() { Paused = true; Player?.Pause(); }
+    public void Resume() { Paused = false; Player?.Play(); }
+
+    DispatcherTimer? fade;
+    /// A new fade takes over from one still running.
+    void Fade(double to, double seconds, Action? then = null)
+    {
+        double from = Player!.Volume;
+        var start = DateTime.Now;
+        fade?.Stop();
+        var t = fade = new() { Interval = TimeSpan.FromMilliseconds(40) };
+        t.Tick += (_, _) =>
+        {
+            double k = Math.Min(1, (DateTime.Now - start).TotalSeconds / Math.Max(0.05, seconds));
+            Player.Volume = from + (to - from) * k;
+            if (k >= 1) { t.Stop(); then?.Invoke(); }
+        };
+        t.Start();
+    }
+
+    public void FadeIn(double seconds)
+    {
+        if (Player == null || seconds <= 0) return;
+        double full = Player.Volume;
+        Player.Volume = 0;
+        Fade(full, seconds);
+    }
+
     /// Fades the sound out over `seconds`, then lets the player go.
     public void FadeAway(double seconds)
     {
-        if (Player == null) return;
-        double from = Player.Volume;
-        var start = DateTime.Now;
-        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
-        t.Tick += (_, _) =>
-        {
-            double k = (DateTime.Now - start).TotalSeconds / Math.Max(0.05, seconds);
-            if (k < 1) { Player.Volume = from * (1 - k); return; }
-            t.Stop(); trim?.Stop(); Player.Close();
-        };
-        t.Start();
+        if (Player != null) Fade(0, seconds, () => { trim?.Stop(); Player.Close(); });
     }
 }
 
@@ -105,7 +130,7 @@ public class Live
     Live()
     {
         var t = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromSeconds(0.25) };
-        t.Tick += (_, _) => { Now = DateTime.Now; RunTimerCues(); Tick?.Invoke(); };
+        t.Tick += (_, _) => { Now = DateTime.Now; RunTimerCues(); CrossTracks(); Tick?.Invoke(); };
         t.Start();
     }
 
@@ -254,9 +279,11 @@ public class Live
                 r.Banked = 0; r.StartedAt = DateTime.Now; r.Target = r.Running ? NextService(a.Id()) : null;
                 break;
             case "playMedia": if (a.As<MediaRef>() is { } media) PlayMedia(media); break;
-            case "pauseMedia": Media?.Player?.Pause(); Audio?.Player?.Pause(); break;
-            case "resumeMedia": Media?.Player?.Play(); Audio?.Player?.Play(); break;
+            case "pauseMedia": Media?.Pause(); Audio?.Pause(); break;
+            case "resumeMedia": Media?.Resume(); Audio?.Resume(); break;
             case "stopAudio": StopAudio(); break;
+            case "playAudioPlaylist": PlayMusic(a.Id()); break;
+            case "nextTrack": if (MusicPlaylist != null) { misses = 0; NextTrack(); } break;
             case "wait": break;                         // only means something inside Run
             default: Log($"\"{a.Case}\" isn't available on Windows yet"); break;
         }
@@ -444,7 +471,9 @@ public class Live
         if (m.Kind == "audio")
         {
             StopAudio();
-            Audio = new(m, () => { StopAudio(); Raise(); });
+            Playing? a = null;
+            a = new(m, () => { if (Audio == a) { StopAudio(); Raise(); } });
+            Audio = a;
             return;
         }
         if (m.Kind is not ("image" or "video" or "color")) { Log($"{m.Kind} media isn't available on Windows yet"); return; }
@@ -456,8 +485,81 @@ public class Live
     }
 
     void StopMedia() { Retire(Media); Media = null; }
-    void StopAudio() { Audio?.FadeAway(1); Audio = null; }
+    void StopAudio(double fade = 1) { Audio?.FadeAway(fade); Audio = null; MusicPlaylist = null; }
     void Retire(Playing? p) => p?.FadeAway(Math.Max(MediaTransition.Seconds, Lib.Show.Screens.Max(s => s.MediaTransition?.Seconds) ?? 0) + 0.2);
+
+    // Music playlists. The next track is found when it is needed, so changes to a playlist count while it plays.
+
+    /// The playlist playing now, and its track.
+    public Guid? MusicPlaylist { get; private set; }
+    public Guid? MusicTrack { get; private set; }
+    int trackAt, misses;                                // misses: tracks in a row that wouldn't play
+    readonly HashSet<Guid> heard = [];                  // this time through, for shuffle
+
+    /// From `first`, or from the start (any track, when shuffled).
+    public void PlayMusic(Guid id, Guid? first = null)
+    {
+        if (Lib.Show.AudioPlaylists.FirstOrDefault(p => p.Id == id) is not { Tracks.Count: > 0 } pl) return;
+        MusicPlaylist = id; MusicTrack = null;
+        trackAt = Math.Max(0, pl.Tracks.FindIndex(t => t.Id == first));
+        misses = 0; heard.Clear();
+        NextTrack(start: pl.Tracks.FirstOrDefault(t => t.Id == first));
+        Raise();
+    }
+
+    MediaRef? TrackAfter(AudioPlaylist pl)
+    {
+        if (pl.Tracks.Count == 0) return null;
+        if (pl.Shuffle)
+        {
+            var left = pl.Tracks.Where(t => !heard.Contains(t.Id)).ToList();
+            if (left.Count == 0)
+            {
+                if (!pl.Loop) return null;
+                heard.Clear();
+                left = pl.Tracks.Where(t => t.Id != MusicTrack || pl.Tracks.Count == 1).ToList();
+            }
+            return left.Count == 0 ? null : left[Random.Shared.Next(left.Count)];
+        }
+        int i = pl.Tracks.FindIndex(t => t.Id == MusicTrack);
+        i = i < 0 ? trackAt : i + 1;                    // a track taken out leaves the next one in its place
+        return i < pl.Tracks.Count ? pl.Tracks[i] : pl.Loop ? pl.Tracks[0] : null;
+    }
+
+    /// With `playOut`, the last track of a playlist that doesn't loop is left to finish.
+    void NextTrack(bool playOut = false, MediaRef? start = null)
+    {
+        if (Lib.Show.AudioPlaylists.FirstOrDefault(p => p.Id == MusicPlaylist) is not { } pl) { StopAudio(); return; }
+        MediaRef? t;
+        while (true)
+        {
+            t = start ?? TrackAfter(pl);
+            start = null;
+            if (t == null) { if (!playOut) StopAudio(Math.Max(1, pl.Crossfade)); return; }
+            if (misses >= pl.Tracks.Count) { Log($"Nothing in {pl.Name} can be played"); StopAudio(); return; }
+            MusicTrack = t.Id; trackAt = pl.Tracks.IndexOf(t); heard.Add(t.Id);
+            if (File.Exists(t.Path)) break;
+            Log($"{t.Name} isn't on this PC");
+            misses++;
+        }
+        bool over = Audio is { Failed: false };
+        Audio?.FadeAway(pl.Crossfade);
+        Playing? p = null;
+        p = new(t, () => { if (Audio == p) { misses = p!.Failed ? misses + 1 : 0; NextTrack(); Raise(); } }, true);
+        if (over) p.FadeIn(pl.Crossfade);
+        Audio = p;
+    }
+
+    /// Starts the next track while the one playing still has its crossfade to go.
+    void CrossTracks()
+    {
+        if (MusicPlaylist == null || Audio is not { Paused: false, Left: { } left, Length: { } length } || Lib.Show.AudioPlaylists.FirstOrDefault(p => p.Id == MusicPlaylist) is not { } pl) return;
+        if (left > Math.Min(pl.Crossfade, length / 2)) return;
+        var was = Audio;
+        misses = 0;
+        NextTrack(playOut: true);
+        if (Audio != was) Raise();
+    }
 
     /// Clearing media always fades, whatever brings media in.
     static Transition ClearFade => new("dissolve", Math.Max(0.5, Lib.Show.MediaTransition.Kind == "cut" ? 0.6 : Lib.Show.MediaTransition.Seconds));
