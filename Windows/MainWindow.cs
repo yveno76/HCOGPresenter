@@ -632,6 +632,18 @@ public class MainWindow : Window
         musicWindow.Activate();
     }
 
+    Window? timerWindow;
+    void EditTimers()
+    {
+        if (timerWindow == null)
+        {
+            timerWindow = TimerEditor.Window(this);
+            timerWindow.Closed += (_, _) => timerWindow = null;
+            timerWindow.Show();
+        }
+        timerWindow.Activate();
+    }
+
     Window? messageWindow;
     void EditMessages()
     {
@@ -710,6 +722,8 @@ public class MainWindow : Window
             row.Margin = new(0, 2, 0, 10);
             part.Children.Add(row);
         }
+
+        if (editing) { var edit = Ui.Button("Edit timers…", EditTimers); edit.HorizontalAlignment = HorizontalAlignment.Left; part.Children.Add(edit); }
 
         Head("Messages", "messages");
         foreach (var m in Lib.Show.Messages)

@@ -106,6 +106,7 @@ public static class SelfTest
         await Editor(folder, w, holy.Id);
         await Macros(folder);
         await Stage(folder);
+        await Timers(folder);
         await Messages(folder, w);
         await Music(folder);
         await Customize(folder, w);
@@ -502,6 +503,58 @@ public static class SelfTest
         Check("show mode: a profile the Mac app wrote reads the same", Json.Read<ShowConfig>("{\"showProfile\":{\"states\":{\"timers\":\"locked\",\"new\":\"odd\"}}}").ShowProfile!.States["timers"] == "locked");
         lib.EditShow(s => s.ShowProfile = ShowMode.Everything());
         await Settle();
+    }
+
+    static async Task Timers(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        Check("timers: lengths", TimerEditor.Length("5") == 300 && TimerEditor.Length("5:30") == 330 && TimerEditor.Length("1:05:00") == 3900 && TimerEditor.Length("0:30") == 30 && TimerEditor.Length("soon") == null && TimerEditor.Length("-5") == null && TimerEditor.Length("") == null);
+        Check("timers: times of day", TimerEditor.Time("10:30 PM") == new TimeSpan(22, 30, 0) && TimerEditor.Time("22:30") == new TimeSpan(22, 30, 0) && TimerEditor.Time("9") == new TimeSpan(9, 0, 0) && TimerEditor.Time("99") == null && TimerEditor.Time("later") == null);
+        var w = TimerEditor.Window(null);
+        w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = w.Top = -20000; w.ShowActivated = false;
+        w.Show();
+        var e = (TimerEditor)w.Content;
+        int had = lib.Show.Timers.Count;
+        e.New(); w.UpdateLayout();
+        var id = e.Chosen!.Value;
+        TimerDef T() => lib.Show.Timers.First(t => t.Id == id);
+        System.Windows.Controls.TextBox Box(string text) => Find<System.Windows.Controls.TextBox>(w).First(t => t.Text == text);
+        void Press(string title) { Find<System.Windows.Controls.Button>(w).First(b => Equals(b.Content, title)).RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); w.UpdateLayout(); }
+        Box("New timer").Text = "Offering"; e.Choose(id);
+        Box("5:00").Text = "2:30"; e.Choose(id);
+        Box("2:30").Text = "soon"; e.Choose(id);
+        Check("timers: a new one, named, with a length", lib.Show.Timers.Count == had + 1 && T().Name == "Offering" && T().Duration == 150 && Box("2:30") != null);
+
+        // Steps along the way
+        Press("Add a time");
+        lib.EditShow(_ => { T().Cues[0].At = 149; T().Cues[0].Actions = [SwiftEnum.Of("stageMessage", "One second in")]; T().Cues.Add(new() { At = 60, Actions = [SwiftEnum.Of("stageMessage", "One minute left")] }); });
+        live.Perform("hideStageMessage");
+        Press("Start");
+        await Task.Delay(1800);
+        Check("timers: a step runs at its time", live.StageMessage == "One second in");
+        lib.EditShow(_ => T().Duration = 40);
+        await Task.Delay(700);
+        Check("timers: a new length doesn't run the steps it jumps over", live.StageMessage == "One second in" && live.TimerValue(T()) < 40);
+        Press("Stop"); Press("Reset");
+        live.Perform("hideStageMessage");
+        w.UpdateLayout();
+        Save(w, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "timers.png"));
+
+        // The next service
+        lib.EditShow(s => { T().Kind = "toNextService"; T().Cues.Clear(); s.ServiceTimes.Clear(); });
+        w.UpdateLayout();
+        Press("Add a service time"); Press("Add a service time");
+        var soon = DateTime.Now.AddHours(2);
+        lib.EditShow(s => { var t = s.ServiceTimes[0]; (t.Weekday, t.Hour, t.Minute) = ((int)soon.DayOfWeek + 1, soon.Hour, soon.Minute); var u = s.ServiceTimes[1]; (u.Weekday, u.Hour, u.Minute) = ((int)DateTime.Now.AddDays(3).DayOfWeek + 1, 9, 0); });
+        Check("timers: it counts to the next service", lib.Show.ServiceTimes.Count == 2 && live.TimerValue(T()) is > 7000 and <= 7200);
+        await Task.Delay(300); w.UpdateLayout();
+        Save(w, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "timers-service.png"));
+        lib.EditShow(_ => { T().Kind = "countdownToTime"; T().Target = DateTime.Today + soon.TimeOfDay; });
+        Check("timers: or to a time of day, saved as the Mac app reads it", live.TimerValue(T()) is > 7100 and <= 7201 && Json.Copy(T()).Target.TimeOfDay.Minutes == soon.Minute && Json.Copy(T()).Target.TimeOfDay.Hours == soon.Hour);
+        e.Delete();
+        Check("timers: deleted", lib.Show.Timers.Count == had);
+        lib.EditShow(s => s.ServiceTimes.Clear());
+        w.Close();
     }
 
     static async Task Messages(string folder, MainWindow main)

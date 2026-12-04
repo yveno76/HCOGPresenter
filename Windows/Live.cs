@@ -122,7 +122,7 @@ public class Live
     DispatcherTimer? slideAdvance, announceAdvance;
     MediaRef? announcementMedia;
     int generation;                                     // Clear all stops every macro already running
-    readonly Dictionary<Guid, double> lastTimer = [];
+    readonly Dictionary<Guid, (double Value, string Set)> lastTimer = [];
     // The live slides themselves, to find them again after an edit moves them.
     (Guid Id, int Occurrence)? slideKey, announceKey;
     Guid? slideItem;
@@ -189,10 +189,12 @@ public class Live
         {
             if (Timers.GetValueOrDefault(d.Id)?.Running != true) { lastTimer.Remove(d.Id); continue; }
             double v = TimerValue(d);
-            if (lastTimer.TryGetValue(d.Id, out var was))
-                foreach (var c in d.Cues)
+            // A timer set to another time jumps, which isn't passing the times between.
+            var set = $"{d.Kind} {d.Duration} {d.Target.TimeOfDay}";
+            if (lastTimer.TryGetValue(d.Id, out var last) && last.Set == set && last.Value is var was)
+                foreach (var c in d.Cues.ToList())
                     if (d.Kind == "elapsed" ? was < c.At && v >= c.At : was > c.At && v <= c.At) Run(c.Actions);
-            lastTimer[d.Id] = v;
+            lastTimer[d.Id] = (v, set);
         }
     }
 
