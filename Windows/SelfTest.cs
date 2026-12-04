@@ -104,6 +104,7 @@ public static class SelfTest
             Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, name + ".png"));
         }
         await Editor(folder, w, holy.Id);
+        await Remote(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
@@ -293,6 +294,72 @@ public static class SelfTest
         Check("import: redo brings it back", lib.Presentations.Count == had + 3 && lib.Show.Playlists.First(p => p.Name == "Test service").Items.Count == 2);
         lib.Undo();
         lib.SaveNow();
+    }
+
+    // The remote, on this PC only
+
+    static async Task Remote(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        Check("remote: off in a new library, and closed to other computers", !lib.Show.Control.HttpEnabled && !NetAccess.Shared.AllowOthers && !RemoteServer.Running);
+        var access = Path.Combine(folder, "access.json");
+        NetAccess.Open(access);
+
+        System.Net.IPAddress here = System.Net.IPAddress.Loopback, phone = System.Net.IPAddress.Parse("192.168.1.20"), mine = System.Net.IPAddress.Parse("192.168.1.5");
+        int Ask(string path, System.Net.IPAddress peer, string method = "GET", params string[] headers)
+        {
+            var h = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["host"] = "192.168.1.5:57133" };
+            foreach (var x in headers) h[x.Split('=', 2)[0]] = x.Split('=', 2)[1];
+            return RemoteApi.Respond(new(method, path, [], h, "", peer)).Status;
+        }
+        Check("remote: other computers are refused until allowed", !NetAccess.Shared.Allows(phone, mine) && NetAccess.Shared.Allows(here, here) && NetAccess.Shared.Allows(mine, mine));
+        Check("remote: no password set means none from another computer", Ask("/api/status", here) == 200 && Ask("/api/status", phone) == 401);
+        NetAccess.Save(true, ["192.168.1.20"], "a good one");
+        Check("remote: only listed addresses", NetAccess.Shared.Allows(phone, mine) && NetAccess.Shared.Allows(phone.MapToIPv6(), mine.MapToIPv6()) && !NetAccess.Shared.Allows(System.Net.IPAddress.Parse("192.168.1.21"), mine));
+        NetAccess.Open(access);
+        Check("remote: the password is kept encrypted, outside the library", NetAccess.Shared.Password() == "a good one" && !File.ReadAllText(access).Contains("a good one"));
+        Check("remote: the password is asked for", Ask("/api/status", phone) == 401 && Ask("/api/status", phone, "GET", "x-password=a good one") == 200 && Ask("/api/status", here) == 401);
+        Check("remote: other websites are refused", Ask("/api/status", phone, "GET", "x-password=a good one", "origin=http://elsewhere.example") == 403
+            && Ask("/api/status", phone, "GET", "x-password=a good one", "origin=null") == 403 && Ask("/api/status", phone, "GET", "x-password=a good one", "host=elsewhere.example") == 403
+            && Ask("/api/command", phone, "POST", "x-password=a good one", "sec-fetch-site=cross-site") == 403);
+        for (int i = 0; i < 5; i++) Ask("/api/status", phone, "GET", "x-password=guess");
+        Check("remote: guessing locks that address out, and no other", Ask("/api/status", phone, "GET", "x-password=a good one") == 429 && Ask("/api/status", here, "GET", "x-password=a good one") == 200);
+        NetAccess.Save(false, [], "");
+
+        // Over the network, as a browser does it
+        var find = new System.Net.Sockets.TcpListener(here, 0);
+        find.Start();
+        int port = ((System.Net.IPEndPoint)find.LocalEndpoint).Port;
+        find.Stop();
+        lib.EditShow(c => { c.Control.HttpEnabled = true; c.Control.HttpPort = port; }, false);
+        Check("remote: starts", RemoteServer.Apply() == null && RemoteServer.Running);
+        using var web = new System.Net.Http.HttpClient { BaseAddress = new($"http://127.0.0.1:{port}") };
+        async Task<JsonNode> Get(string path) => JsonNode.Parse(await web.GetStringAsync(path))!;
+        async Task<bool> Say(string command) => (await web.PostAsync("/api/command", new System.Net.Http.StringContent(command))).IsSuccessStatusCode;
+        Check("remote: the page opens", (await web.GetStringAsync("/")).Contains("HCOG Presenter Remote"));
+        var song = lib.Presentations.First(p => p.Name == "Doxology");
+        Check("remote: a slide is put up", (await web.GetAsync($"/api/trigger?presentation={song.Id}&slide=2")).IsSuccessStatusCode && live.Slide is { Index: 1 } && live.Slide.PresentationID == song.Id);
+        Check("remote: the status follows it", await Get("/api/status") is var st && (string)st["presentation"]! == "Doxology" && (int)st["slideNumber"]! == 2 && (string)st["current"]! == live.CurrentSlide!.Slide.PlainText);
+        Check("remote: the slides are listed", ((JsonArray)(await Get("/api/presentation"))["slides"]!).Count == song.Ordered().Count);
+        Check("remote: next, stage and clear", await Say("next") && live.Slide!.Index == 2 && await Say("stage Two minutes left") && live.StageMessage == "Two minutes left" && await Say("hide stage") && live.StageMessage == null && await Say("clear all") && live.Slide == null);
+        var look = lib.Show.Looks[^1]; var was = lib.CurrentLook;
+        Check("remote: looks by id and by name", await Say("look " + look.Id) && lib.CurrentLook == look && await Say("look " + was.Name) && lib.CurrentLook == was);
+        Check("remote: nonsense changes nothing", !await Say("make coffee") && !await Say("slide 999999999999") && !await Say("item 0") && live.Slide == null);
+        Check("commands: names, numbers and sections", Commands.Parse("song amazing grace 2") is [{ Case: "triggerSlide" } t] && t.Int("index") == 1 && Commands.Parse("playlist Sunday item 4 slide 2") is [{ Case: "triggerPlaylistItem" } i2] && i2.Int("item") == 3
+            && Commands.Parse("go to the chorus") is [{ Case: "triggerGroup" } g] && g.Str("name") == "chorus");
+        lib.Undo(); lib.Redo();
+        Check("remote: undo leaves it on", lib.Show.Control.HttpEnabled);
+        lib.EditShow(c => { c.Control.HttpEnabled = false; c.Control.HttpPort = 57133; }, false);
+        RemoteServer.Apply();
+        bool gone = false;
+        try { await web.GetStringAsync("/"); } catch (System.Net.Http.HttpRequestException) { gone = true; }
+        Check("remote: stops when turned off", gone);
+
+        var (form, _) = Dialogs.RemoteForm();
+        var b = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = form, Width = 520 };
+        System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
+        b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
+        Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
     }
 
     static RenderTargetBitmap Save(Visual v, int width, int height, string file)

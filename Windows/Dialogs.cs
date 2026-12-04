@@ -195,6 +195,51 @@ public static class Dialogs
             })) Lib.EditShow(_ => { foreach (var a in apply) a(); });
     }
 
+    public static void Remote(Window owner)
+    {
+        var (body, save) = RemoteForm();
+        Form(owner, "Remote", 520, body, "Save", save);
+    }
+
+    /// The fields, and what saves them.
+    public static (Panel Body, Func<string?> Save) RemoteForm()
+    {
+        var c = Lib.Show.Control;
+        var net = NetAccess.Shared;
+        var p = new StackPanel();
+        TextBlock Wrapped(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 4, 0, 0) };
+        p.Children.Add(Wrapped("A web page that shows the live slide and runs the service: next, previous, clear, looks, macros and stage messages."));
+        var on = Check("Turn on the remote", c.HttpEnabled);
+        var others = Check("Let phones and other computers connect", net.AllowOthers);
+        p.Children.Add(on); p.Children.Add(others);
+        var password = Add(p, "Password, needed from phones and other computers", new PasswordBox { Password = net.Password() });
+        var hosts = Add(p, "Only these addresses, such as 192.168.1.20 (blank is any on your network)", new TextBox { Text = string.Join(", ", net.AllowedHosts) });
+        var port = Add(p, "Port", new TextBox { Text = c.HttpPort.ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
+        var where = Add(p, "Open this in a web browser", new TextBox { IsReadOnly = true, AcceptsReturn = true });
+        var addresses = NetAccess.Addresses();
+        void Show()
+        {
+            where.Text = string.Join("\n", (others.IsChecked == true ? addresses : []).Prepend("localhost").Select(a => $"http://{a}:{port.Text.Trim()}/" + (a == "localhost" ? "   (on this PC)" : "   (on a phone on the same network)")));
+        }
+        others.Click += (_, _) => Show();
+        port.TextChanged += (_, _) => Show();
+        Show();
+        p.Children.Add(Wrapped("Windows may ask whether to allow HCOG Presenter on your network the first time. Use this on a network you trust: the password isn't encrypted on its way."));
+        return (p, () =>
+        {
+            if (!int.TryParse(port.Text, out int n) || n is < 1024 or > 65535) return "The port is a number from 1024 to 65535.";
+            var pw = password.Password.Trim();
+            if (pw.Any(ch => ch is < ' ' or > '~')) return "Use plain letters, numbers and symbols in the password.";
+            if (others.IsChecked == true && pw.Length < 6) return "Set a password of 6 or more characters before other devices can connect.";
+            var list = hosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
+            if (list.FirstOrDefault(h => !System.Net.IPAddress.TryParse(h, out _)) is { } bad) return $"\"{bad}\" isn't an address.";
+            try { NetAccess.Save(others.IsChecked == true, list, pw); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return e.Message; }
+            Lib.EditShow(s => { s.Control.HttpEnabled = on.IsChecked == true; s.Control.HttpPort = n; }, false);
+            return RemoteServer.Apply();
+        });
+    }
+
     public static void Themes(Window owner)
     {
         int at = 0;

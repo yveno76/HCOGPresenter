@@ -52,6 +52,7 @@ public class SwiftEnum
     public SwiftEnum(string name, JsonObject? args = null) { Case = name; Args = args ?? new(); }
 
     public static SwiftEnum Of(string name) => new(name);
+    public static SwiftEnum Of(string name, JsonObject args) => new(name, args);
     public static SwiftEnum Of(string name, Guid id) => new(name, new() { ["_0"] = id.ToString().ToUpperInvariant() });
     public static SwiftEnum Of(string name, string s) => new(name, new() { ["_0"] = s });
     public static SwiftEnum Of(string name, MediaRef m) => new(name, new() { ["_0"] = JsonSerializer.SerializeToNode(m, Json.Options) });

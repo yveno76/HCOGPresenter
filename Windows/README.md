@@ -12,6 +12,11 @@ Needs Windows 10 or 11 and the [.NET 9 SDK](https://dotnet.microsoft.com/downloa
 The library is in `Documents\HCOG Presenter`. Set `CUESCREENS_LIBRARY` to use another folder.
 No screen has an output at first: choose a display for each one under Screens.
 
+## Control it from a phone
+
+Turn on the remote under Remote, set a password and let other devices connect. It is off at first, and then only this PC
+can reach it. The same addresses as the Mac app's (`/api/status`, `/api/command` and so on) work for other controllers.
+
 ## Test it
 
     HCOGPresenter.exe --selftest <empty folder>
@@ -23,7 +28,7 @@ Video and music playback and real display outputs need checking by hand.
 
 - Setup and Stream modes, streaming and recording
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
-- MIDI, OSC, RossTalk, TCP/UDP and HTTP control, the web remote and the presentation API
+- MIDI, OSC, RossTalk and TCP/UDP control, text command mappings, the HTTP catalog and the presentation API
 - Following ProPresenter or the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center

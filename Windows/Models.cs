@@ -463,8 +463,16 @@ public class Macro : Rec
 }
 
 /// Everything but the presentations, which live one file each.
+/// Control from outside the app. Off in a new library. Who may connect is kept by NetAccess, never here.
+public class ControlSettings : Rec
+{
+    public bool HttpEnabled { get; set; }
+    public int HttpPort { get; set; } = 57133;
+}
+
 public class ShowConfig : Rec
 {
+    public ControlSettings Control { get; set; } = new();
     public List<Theme> Themes { get; set; } = [];
     public List<Playlist> Playlists { get; set; } = [];
     public List<ScreenConfig> Screens { get; set; } = [];

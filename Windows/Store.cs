@@ -240,7 +240,8 @@ public class Store
         Notify();
     }
 
-    /// Undo never changes which outputs are open or the live look: the room's screens stay as they are.
+    /// Undo never changes which outputs are open or the live look, so the room's screens stay as they are, or whether
+    /// the remote is on.
     void RestoreShow(string before)
     {
         var s = Json.Read<ShowConfig>(before);
@@ -251,6 +252,7 @@ public class Store
             sc.Output = now?.Output ?? SwiftEnum.Of("none");
             sc.Enabled = now?.Enabled ?? sc.Enabled;
         }
+        s.Control = Show.Control;
         Show = s;
         showDirty = true;
         Notify();
