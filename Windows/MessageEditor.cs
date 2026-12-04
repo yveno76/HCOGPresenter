@@ -217,6 +217,8 @@ public class MessageEditor : FieldPanel
         Row("Bar", Color("Color of the bar behind the words", () => M().Fill, c => Edit(m => m.Fill = c), () => Edit(m => m.Fill = new(0, 0, 0, 0))));
         Row("", Check("Shadow", () => M().Style.Shadow, v => Restyle(s => s.Shadow = v)), Check("Shrink to fit", () => M().Style.ShrinkToFit, v => Restyle(s => s.ShrinkToFit = v)));
 
+        Effects(() => M().Style, Restyle);
+
         Head("Place");
         void Put(double x, double y, double w, double h) => Edit(m => m.Box = new(x, y, w, h));
         Row("", Ui.Button("Across the top", () => Put(0, 0, Draw.W, M().Box.H)), Ui.Button("Across the bottom", () => Put(0, Draw.H - M().Box.H, Draw.W, M().Box.H)));

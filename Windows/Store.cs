@@ -168,8 +168,10 @@ public class Store
     public Theme? Theme(Guid? id) => id == null ? null : Show.Themes.FirstOrDefault(t => t.Id == id);
     public Theme DefaultTheme => Show.Themes[0];
 
+    /// The theme a presentation is drawn with, with its own animation for the words.
+    public Theme ThemeFor(Presentation p) => p.Build?.Case switch { "off" => BaseTheme(p).With(null), "own" => BaseTheme(p).With(p.Build.As<TextAnimation>()), _ => BaseTheme(p) };
     /// A presentation's own theme, else its type's, else the first.
-    public Theme ThemeFor(Presentation p) => Theme(p.ThemeID)
+    public Theme BaseTheme(Presentation p) => Theme(p.ThemeID)
         ?? (Show.TypeThemes?.TryGetValue(p.Kind, out var id) == true ? Theme(id) : null) ?? DefaultTheme;
     public Look CurrentLook => Show.Looks.FirstOrDefault(l => l.Id == Show.LookID) ?? Show.Looks[0];
 

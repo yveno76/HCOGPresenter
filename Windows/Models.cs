@@ -78,6 +78,15 @@ public class TextStyle : Rec
     public bool ShrinkToFit { get; set; } = true;
     public TextShadow? ShadowStyle { get; set; }
     public string Capitalization { get; set; } = "asTyped";
+    public double Tracking { get; set; }                // space between letters
+    public TextGlow? Glow { get; set; }
+    public TextGradient? Gradient { get; set; }
+    public LineBox? LineBox { get; set; }
+    public TextAnimation? Animation { get; set; }
+    public TextScroll? Scroll { get; set; }
+    public string List { get; set; } = "none";          // a bullet or number before each paragraph
+
+    public TextStyle Clone() => (TextStyle)MemberwiseClone();
 
     public string Cased(string s)
     {
@@ -103,6 +112,7 @@ public class TextSpan : Rec
     public RGBA? Highlight { get; set; }
     public double? Scale { get; set; }
     public string? Font { get; set; }
+    public TextSpan With(string text) { var s = (TextSpan)MemberwiseClone(); s.Text = text; return s; }
 }
 
 public class MediaAdjust : Rec
@@ -169,6 +179,7 @@ public class SlideElement : Rec
     public bool FlipX { get; set; }
     public bool FlipY { get; set; }
     public List<TextSpan>? Spans { get; set; }
+    public SwiftEnum? Build { get; set; }               // its animation, apart from its look
     public bool Locked { get; set; }
     public string Name { get; set; } = "";
     public bool KeepsShape { get; set; }
@@ -278,6 +289,7 @@ public class Presentation : Rec
     public Guid? StreamThemeID { get; set; }
     public Transition? SlideTransition { get; set; }
     public Transition? MediaTransition { get; set; }
+    public SwiftEnum? Build { get; set; }               // the words' animation on every slide
 
     /// Slides in play order: the chosen arrangement, or the groups as written.
     public List<PlaySlide> Ordered()
@@ -297,6 +309,7 @@ public class Theme : Rec
     public string Name { get; set; } = "Theme";
     public TextStyle Text { get; set; } = new();
     public Box TextBox { get; set; } = Box.Safe;
+    public Theme With(TextAnimation? a) { var t = (Theme)MemberwiseClone(); t.Text = Text.Clone(); t.Text.Animation = a; return t; }
     public RGBA Background { get; set; } = RGBA.Black;
     public MediaRef? Media { get; set; }
 }

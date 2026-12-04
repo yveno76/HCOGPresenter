@@ -93,6 +93,10 @@ public class Live
 
     public Cue? Slide { get; private set; }
     public Cue? Announcement { get; private set; }
+    /// When each went live, and each Next since that brought in more of the slide's words.
+    public DateTime SlideAt { get; private set; }
+    public DateTime AnnouncementAt { get; private set; }
+    public List<DateTime> SlideClicks { get; private set; } = [];
     public Playing? Media { get; private set; }
     public Playing? Audio { get; private set; }
     public HashSet<Guid> Props { get; } = [];
@@ -213,7 +217,10 @@ public class Live
         SlideTransition = Lib.Presentation(Slide?.PresentationID)?.SlideTransition ?? show.SlideTransition;
         switch (a.Case)
         {
-            case "next": Go(1); break;
+            case "next":
+                if (Lib.Presentation(Slide?.PresentationID) is { } on && CurrentSlide is { } up && SlideClicks.Count < Steps(up.Slide, Lib.ThemeFor(on))) SlideClicks.Add(DateTime.Now);
+                else Go(1);
+                break;
             case "previous": Go(-1); break;
             case "nextItem": GoItem(1); break;
             case "previousItem": GoItem(-1); break;
@@ -375,7 +382,7 @@ public class Live
         if (p.Kind == "announcement")
         {
             AnnounceTransition = words;
-            Announcement = cue; announceKey = KeyOf(cue);
+            Announcement = cue; announceKey = KeyOf(cue); AnnouncementAt = DateTime.Now;
             if (s.Media != null) announcementMedia = s.Media;
         }
         else
@@ -388,7 +395,7 @@ public class Live
                 ClearAnnouncement();
                 if (s.Media == null && card != null && card.ShowsSame(Media?.Ref)) StopMedia();
             }
-            Slide = cue; slideKey = KeyOf(cue);
+            Slide = cue; slideKey = KeyOf(cue); SlideAt = DateTime.Now; SlideClicks = [];
             slideItem = Lib.Playlist(cue.PlaylistID)?.Items.ElementAtOrDefault(cue.ItemIndex ?? -1)?.Id;
             FocusPresentation = cue.PresentationID;
             if (cue.PlaylistID != null) { FocusPlaylist = cue.PlaylistID; FocusItem = cue.ItemIndex; }
@@ -419,6 +426,10 @@ public class Live
     }
 
     Cue? FocusCue() => FocusPresentation is { } id ? new(id, 0, FocusPlaylist, FocusItem) : null;
+
+    /// How many times Next brings in more words before the slide moves on.
+    public static int Steps(Slide s, Theme t) => s.Elements.Where(e => e.Kind == "text")
+        .Select(e => TextAnimation.For(e, t.Text)?.Steps(Draw.Ready(e.Text, e.Style ?? t.Text).Text) ?? 0).DefaultIfEmpty(0).Max();
 
     void Go(int by)
     {

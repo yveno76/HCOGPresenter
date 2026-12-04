@@ -104,6 +104,7 @@ public static class SelfTest
             Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, name + ".png"));
         }
         await Editor(folder, w, holy.Id);
+        await Effects(folder, w, holy.Id);
         await Macros(folder);
         await Stage(folder);
         await Timers(folder);
@@ -302,6 +303,153 @@ public static class SelfTest
         LyricParser.Merge(P(), LyricParser.Write(P()).Replace("One two", "One two three"), 0);
         Check("edit as text changes only the words", P().Ordered().Count == slideCount && Saved() is { Notes: "kept", Elements.Count: > 1 } && Saved().PlainText == "One two three");
         w.ShowState(false, false);
+    }
+
+    /// How much light is on a slide, in each of `parts` equal columns or, going down, rows.
+    static double[] Light(Action<System.Windows.Media.DrawingContext> draw, int parts = 1, bool down = false)
+    {
+        var v = new System.Windows.Media.DrawingVisual();
+        using (var dc = v.RenderOpen()) { dc.PushTransform(new System.Windows.Media.ScaleTransform(0.25, 0.25)); draw(dc); dc.Pop(); }
+        var b = new System.Windows.Media.Imaging.RenderTargetBitmap(480, 270, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        b.Render(v);
+        var px = new byte[480 * 270 * 4];
+        b.CopyPixels(px, 480 * 4, 0);
+        var o = new double[parts];
+        for (int i = 0; i < px.Length; i += 4) o[down ? i / 4 / 480 * parts / 270 : i / 4 % 480 * parts / 480] += px[i + 1] / 255.0;
+        return o;
+    }
+
+    static async Task Effects(string folder, MainWindow w, Guid id)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        const string words = "Morning light on the hill\nEvening rest in the valley";
+        var plain = new TextStyle { Font = "Segoe UI", Size = 90, Shadow = false };
+        TextStyle Look(Action<TextStyle> a) { var s = plain.Clone(); a(s); return s; }
+        var all = new Rect(120, 90, 1680, 900);
+        double[] Lit(TextStyle st, int parts = 1, string text = words, bool down = false) => Light(dc => Draw.Words(dc, text, st, all), parts, down);
+        double usual = Lit(plain)[0];
+        Check("effects: glow adds light", Lit(Look(s => s.Glow = new()))[0] > usual * 1.3);
+        Check("effects: a box behind each line", Lit(Look(s => s.LineBox = new() { Color = RGBA.White }))[0] > usual * 2);
+        var faded = Lit(Look(s => s.Gradient = new() { Color = RGBA.Black, Angle = 0 }), 2);
+        Check("effects: words fade to a second color", faded[0] > faded[1] * 1.8);
+        Check("effects: pieces draw what the whole does", Math.Abs(Lit(Look(s => s.LineBox = new() { Color = RGBA.Clear }))[0] - usual) < usual * 0.06);
+        var normal = Draw.Layout("Morning light", plain, 90, 1680, null);
+        var spaced = Draw.Layout("Morning light", Look(s => s.Tracking = 20), 90, 1680, null);
+        Check("effects: space between letters", Math.Abs(spaced.Width - normal.Width - 12 * 20) < 12);
+        Check("effects: spaced words still wrap and fit", Draw.Layout(words, Look(s => s.Tracking = 40), 90, 900, null) is { Broken: var broken, Widest: <= 901 } && broken.Split('\n').Length > 3
+            && Draw.Shrink("Unbreakablewordwithoutspaces", Look(s => s.Tracking = 40), all, null) < 1);
+        var two = Lit(Look(s => s.Tracking = 20), 2, "ooo ooo");
+        Check("effects: spaced words stay centered", Math.Abs(two[0] - two[1]) < two[0] * 0.03);
+        Check("effects: lists", Draw.Ready("One\n\nTwo", Look(s => s.List = "number")).Text == "1.  One\n\n2.  Two" && Draw.Ready("One\ntwo", Look(s => { s.List = "letter"; s.Uppercase = true; })).Text == "a.  ONE\nb.  TWO");
+
+        // Scrolling
+        var ticker = Look(s => s.Scroll = new() { Speed = 1000, Gap = 3000 });
+        var at = new DateTime(2026, 1, 1);
+        double[] Ran(double secs) { var p = new Playback { Frozen = at.AddSeconds(secs) }; var o = Light(dc => Draw.Words(dc, words, ticker, all, null, null, p), 4); return [.. o, p.Moving ? 1 : 0]; }
+        Check("effects: scrolling words move and keep moving", Enumerable.Range(0, 6).Select(i => string.Join(",", Ran(i * 0.7).Select(x => Math.Round(x)))).Distinct().Count() > 3 && Ran(0)[4] == 1 && Ran(1)[4] == 1);
+
+        // Animation
+        double Frame(TextAnimation a, double t, List<double>? clicks = null, double? gone = null, Action<Playback>? see = null, string text = words)
+        {
+            var p = new Playback { Start = at, Frozen = at.AddSeconds(t), Clicks = clicks?.Select(c => at.AddSeconds(c)).ToList(), End = gone is { } g ? at.AddSeconds(g) : null };
+            double o = Light(dc => Draw.Words(dc, text, plain, all, null, a, p))[0];
+            see?.Invoke(p);
+            return o;
+        }
+        bool good = true;
+        foreach (var (title, a) in TextAnimation.Presets.Where(p => p.Look.Start == "withSlide"))
+        {
+            bool ends = true;
+            double none = Frame(a, 0), some = Frame(a, 0.45), done = Frame(a, 9, null, null, p => ends = p.Moving == (a.Motion != "none"));
+            bool ok = none < usual * 0.1 && some > none && Math.Abs(done - usual) < usual * 0.12 && ends;
+            if (!ok) report.Add($"      {title}: {none:0} {some:0} {done:0} of {usual:0}, ends {ends}");
+            good &= ok;
+        }
+        Check("animation: every ready-made one arrives, then rests", good);
+        Check("animation: words out of focus are as bright as in focus", Frame(TextAnimation.Presets.First(p => p.Look.Effect == "blur").Look, 0.9) > usual * 0.85);
+        var each = TextAnimation.Presets.First(p => p.Look.Start == "onClick").Look;
+        double one = Frame(each, 5, [1]), both = Frame(each, 5, [1, 2]);
+        Check("animation: a line each Next", Frame(each, 5, []) < 1 && one > usual * 0.3 && one < usual * 0.7 && Math.Abs(both - usual) < usual * 0.06 && each.Steps(words) == 2 && each.Steps("One\n\nTwo\n") == 2);
+        var leaves = Json.Copy(TextAnimation.Presets[0].Look); leaves.BuildOut = true;
+        Check("animation: words leave the same way", Frame(leaves, 20, null, 20) > usual * 0.9 && Frame(leaves, 20.35, null, 20) < usual * 0.8 && Frame(leaves, 25, null, 20) < 1);
+        Check("animation: orders", new TextAnimation { Order = "reverse" }.Rank(0, 5) == 4 && new TextAnimation { Order = "center" }.Rank(2, 5) == 0
+            && Enumerable.Range(0, 9).Select(i => new TextAnimation { Order = "random" }.Rank(i, 9)).Order().SequenceEqual(Enumerable.Range(0, 9)));
+
+        // In a window
+        var host = new LayerHost();
+        var shown1 = new Window { Content = host, Width = 400, Height = 250, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        shown1.Show();
+        Playback Put(int n)
+        {
+            var p = new Playback { Start = DateTime.Now };
+            var slide = Slide.Of(words); slide.Elements[0].Build = leaves.Own;
+            host.Set(n, "", () => CanvasView.Of(slide, lib.DefaultTheme, false, false, p), new("cut", 0), false);
+            return p;
+        }
+        var first = Put(1);
+        await Task.Delay(300);
+        bool moved = first.Moving;
+        await Task.Delay(1500);
+        moved &= !first.Moving;
+        Put(2);
+        await Task.Delay(150);
+        bool together = host.Children.Count == 2;
+        await Task.Delay(1500);
+        Check("animation: words move on a screen, rest, and leave as the next come in", moved && together && host.Children.Count == 1);
+        shown1.Close();
+
+        // On a slide, in the Mac app's format
+        Presentation P() => lib.Presentation(id)!;
+        var kept = Json.Write(P());
+        w.ShowState(true, false);
+        var ed = w.EditSlide(P(), P().Groups[0].Slides[0]);
+        async Task Settle() { await Task.Delay(300); w.UpdateLayout(); }
+        await Settle();
+        ed.Canvas.Pick([ed.Canvas.Slide.Elements.First(e => e.Kind == "text").Id]);
+        ed.Animate(each.Own, false);
+        await Settle();
+        var saved = P().Groups[0].Slides[0].Elements.First(e => e.Kind == "text");
+        Check("animation: saved as the Mac app does", Json.Write(saved).Contains("\"own\"") && Json.Write(saved).Contains("\"_0\"") && TextAnimation.For(saved, new()) is { Start: "onClick", Unit: "line" }
+            && TextAnimation.For(Json.Read<SlideElement>("""{"style":{"animation":{"unit":"all"}}}"""), new()) is { Unit: "all", Duration: 0.6 });
+        Save((FrameworkElement)w.Content, 1440, 900, Path.Combine(folder, "animation.png"));
+        Find<System.Windows.Controls.ScrollViewer>(ed).First(v => v.ActualWidth is > 250 and < 310).ScrollToVerticalOffset(250);
+        await Settle();
+        Save((FrameworkElement)w.Content, 1440, 900, Path.Combine(folder, "effects-panel.png"));
+
+        lib.Edit(P(), () => saved.Text = "First line\nSecond line");
+        live.Trigger(new(id, 0));
+        live.Perform("next");
+        bool stays = live.Slide!.Index == 0 && live.SlideClicks.Count == 1;
+        live.Perform("next");
+        stays &= live.Slide!.Index == 0 && live.SlideClicks.Count == 2;
+        lib.Edit(P(), () => saved.Text = "First line\nSecond words");
+        stays &= live.SlideClicks.Count == 2;
+        live.Perform("next");
+        Check("animation: Next brings in each line, then moves on", stays && live.Slide!.Index == 1 && live.SlideClicks.Count == 0);
+        ed.EverySlide();
+        var theme = lib.ThemeFor(P());
+        Check("animation: one for every slide", theme.Text.Animation is { Start: "onClick" } && lib.BaseTheme(P()).Text.Animation == null && P().Groups.SelectMany(g => g.Slides).All(s => s.Elements.All(e => TextAnimation.For(e, theme.Text)?.Start == "onClick")));
+        var back = Json.Read<Presentation>(kept);
+        lib.Edit(P(), () => { P().Groups = back.Groups; P().Build = null; });
+        live.Perform("clearAll");
+        w.ShowState(false, false);
+
+        // A picture of each
+        var looks = new (string, TextStyle)[] { ("Glow", Look(s => s.Glow = new() { Radius = 30 })), ("Fades to a color", Look(s => { s.Gradient = new() { Color = RGBA.Hex("#F2B84B")! }; s.Shadow = true; })), ("A box behind\neach line", Look(s => s.LineBox = new() { Color = RGBA.Hex("#27415A")! })),
+            ("Spaced out", Look(s => { s.Tracking = 24; s.Outline = 4; s.OutlineColor = RGBA.Hex("#4FA3E0")!; })), ("One\nTwo", Look(s => s.List = "bullet")), ("Hard shadow", Look(s => { s.Shadow = true; s.ShadowStyle = new() { Blur = 0, X = 8, Y = 8, Color = RGBA.Hex("#E07B39")! }; })) };
+        void Sheet(string file, Action<System.Windows.Media.DrawingContext, int, Rect> cell)
+        {
+            var v = new CanvasView(dc =>
+            {
+                dc.DrawRectangle(RGBA.Hex("#2E2E2E")!.Brush, null, new(0, 0, Draw.W, Draw.H));
+                for (int i = 0; i < 6; i++) cell(dc, i, new(20 + i % 3 * 635, 20 + i / 3 * 530, 610, 500));
+            });
+            v.Measure(new(1280, 720)); v.Arrange(new(0, 0, 1280, 720));
+            Save(v, 1280, 720, Path.Combine(folder, file));
+        }
+        Sheet("effects.png", (dc, i, r) => Draw.Words(dc, looks[i].Item1, looks[i].Item2, r));
+        string[] shown = ["Words rise", "Letters pop", "Focus in", "Wipe on", "Lines slide in", "Zoom and focus"];
+        Sheet("animations.png", (dc, i, r) => Draw.Words(dc, "Morning light on the hill\nEvening rest", Look(s => { s.Size = 72; s.Shadow = true; }), r, null, TextAnimation.Presets.First(p => p.Title == shown[i]).Look, new() { Start = at, Frozen = at.AddSeconds(0.4) }));
     }
 
     // Files like ProPresenter's, written here with made-up words

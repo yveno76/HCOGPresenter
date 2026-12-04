@@ -208,9 +208,21 @@ public class SlideCanvas : Canvas
     public List<SlideElement> Selected => Slide.Elements.Where(e => Picked.Contains(e.Id)).ToList();
     public Box BoxOf(SlideElement e) => Draw.BoxOf(e, Theme);
 
+    Playback? play;
+    /// Plays the words' animation once, with a Next every half second where it waits for one.
+    public void Play()
+    {
+        EndTyping();
+        play?.Stop();
+        var now = DateTime.Now;
+        play = new() { Start = now, Clicks = [.. Enumerable.Range(1, Live.Steps(Slide, Theme)).Select(i => now.AddSeconds(i * 0.5))] };
+        InvalidateVisual();
+    }
+
     public void Show(Slide s, Theme t)
     {
         EndTyping();
+        play?.Stop(); play = null;
         Slide = s; Theme = t;
         Picked.IntersectWith(s.Elements.Select(e => e.Id));
         InvalidateVisual();
@@ -265,6 +277,7 @@ public class SlideCanvas : Canvas
     {
         Pressing?.Invoke();
         EndTyping();
+        play?.Stop(); play = null;
         from = p; moved = false; wasPicked = false;
         start.Clear();
         if (HandleUnder(p) is { } h) { handle = h; mode = Mode.Size; start[Sizable!.Id] = BoxOf(Sizable); return; }
@@ -459,7 +472,14 @@ public class SlideCanvas : Canvas
         var all = new Rect(0, 0, Draw.W, Draw.H);
         dc.DrawRectangle(Brushes.Black, null, all);
         dc.PushClip(new RectangleGeometry(all));
-        if (Paint != null) Paint(dc); else Draw.Slide(dc, behindWords ?? Slide, Theme, true, true);
+        if (Paint != null) Paint(dc);
+        else if (play == null) Draw.Slide(dc, behindWords ?? Slide, Theme, true, true);
+        else
+        {
+            play.Draw(this, () => Draw.Slide(dc, Slide, Theme, true, true, play));
+            // Words that never stop moving are shown for a while.
+            if (!play.Moving || DateTime.Now > play.Start!.Value.AddSeconds(12 + play.Clicks!.Count * 0.5)) { play.Stop(); play = null; Dispatcher.BeginInvoke(InvalidateVisual); }
+        }
         dc.Pop();
 
         Pen Pen(Brush b, double w, bool dashed = false) => new(b, w / s) { DashStyle = dashed ? new([4, 3], 0) : DashStyles.Solid };

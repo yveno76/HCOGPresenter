@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -68,7 +69,7 @@ public static class Draw
     }
 
     /// One slide with its theme. `stillMedia` draws the media it fires under its words, for thumbnails.
-    public static void Slide(DrawingContext dc, Slide s, Theme theme, bool background, bool stillMedia)
+    public static void Slide(DrawingContext dc, Slide s, Theme theme, bool background, bool stillMedia, Playback? play = null)
     {
         var all = new Rect(0, 0, W, H);
         if (stillMedia && s.Media is { Kind: not "audio" } m) Media(dc, m, null, all.Size, 480);
@@ -78,7 +79,7 @@ public static class Draw
             if (theme.Media != null) Media(dc, theme.Media, null, all.Size);
         }
         if (s.Background != null) dc.DrawRectangle(s.Background.Brush, null, all);
-        foreach (var e in s.Elements) Element(dc, e, theme, true);
+        foreach (var e in s.Elements) Element(dc, e, theme, true, play);
     }
 
     /// Text in the standard box follows the theme's box, so a lower third look moves the lyrics down.
@@ -91,7 +92,7 @@ public static class Draw
         return r;
     }
 
-    public static void Element(DrawingContext dc, SlideElement e, Theme theme, bool themeBox)
+    public static void Element(DrawingContext dc, SlideElement e, Theme theme, bool themeBox, Playback? play = null)
     {
         var r = (themeBox ? BoxOf(e, theme) : e.Box).Rect;
         double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
@@ -104,7 +105,7 @@ public static class Draw
         {
             if (e.Fill != null || pen != null) dc.DrawRoundedRectangle(e.Fill?.Brush, pen, r, e.CornerRadius, e.CornerRadius);
             if (e.Kind == "text")
-                Words(dc, e.Text, e.Style ?? theme.Text, Inside(e, r), e.Spans);
+                Words(dc, e.Text, e.Style ?? theme.Text, Inside(e, r), e.Spans, TextAnimation.For(e, theme.Text), play, e.Id);
             else if (e.Kind == "image" && Image(e.ImagePath) is { } img)
             {
                 var at = Place(img.PixelWidth, img.PixelHeight, r.Size, new() { Scaling = "fit" });
@@ -144,7 +145,7 @@ public static class Draw
     /// The style's font, or Segoe UI where it isn't installed (Figtree is a free download).
     public static FontFamily Family(string name) => families.TryGetValue(name, out var f) ? f : families[name] = new(name + ", Segoe UI");
 
-    static bool Fits(List<TextSpan>? spans, string text) => spans != null && spans.Sum(s => s.Text.Length) == text.Length;
+    public static bool Fits(List<TextSpan>? spans, string text) => spans != null && spans.Sum(s => s.Text.Length) == text.Length;
     public static FontWeight Weight(bool bold, TextStyle st) => !bold ? FontWeights.Normal : st.Weight >= 700 ? FontWeights.Black : FontWeights.Bold;
     public static TextDecorationCollection Lines(TextSpan s) =>
         [.. s.Underline == true ? TextDecorations.Underline : [], .. s.Strike == true ? TextDecorations.Strikethrough : []];
@@ -152,20 +153,58 @@ public static class Draw
     /// How much smaller the words are drawn to fit their box, no smaller than a quarter.
     public static double Shrink(string text, TextStyle st, Rect r, List<TextSpan>? spans)
     {
-        bool Ok(double k) { var t = Layout(text, st, st.Size * k, r.Width, spans); return t.Height <= r.Height + 0.5 && t.MinWidth <= r.Width + 0.5; }
+        bool Ok(double k) { var t = Layout(text, st, st.Size * k, r.Width, spans); return t.Text.Height <= r.Height + 0.5 && t.Widest <= r.Width + 0.5; }
         if (!st.ShrinkToFit || Ok(1)) return 1;
         double lo = 0.25, hi = 1;
         for (int i = 0; i < 7; i++) { double mid = (lo + hi) / 2; if (Ok(mid)) lo = mid; else hi = mid; }
         return lo;
     }
 
-    static FormattedText Layout(string text, TextStyle st, double size, double width, List<TextSpan>? spans)
+    /// Words set in lines. `Widest` is the width they need, `Track` the space still to put between their letters, and
+    /// `Broken` the text with the line breaks that were added.
+    public record SetText(FormattedText Text, string Broken, double Width, double Widest, double Track);
+
+    public static SetText Layout(string text, TextStyle st, double size, double width, List<TextSpan>? spans)
+    {
+        if (st.Tracking == 0) { var f = Plain(text, st, size, width, spans); return new(f, text, f.Width, f.MinWidth, 0); }
+        // Spaced letters change where lines break, so the breaks are worked out here.
+        const double far = 100000;
+        double t = st.Tracking * size / st.Size, x = 0, most = 0;
+        var w = Lettering.Widths(Plain(text, st, size, far, spans, true), text);
+        var o = text.ToCharArray();
+        int space = -1;
+        for (int i = 0; i < o.Length; i++)
+        {
+            if (o[i] == '\n') { x = 0; space = -1; continue; }
+            if (char.IsWhiteSpace(o[i])) space = i;
+            else if (x + w[i] > width + 0.5 && space >= 0)
+            {
+                o[space] = '\n';
+                x = 0;
+                for (int j = space + 1; j < i; j++) x += w[j] + t;
+                space = -1;
+            }
+            x += w[i] + t;
+        }
+        // Again for the widest line, now that the breaks are known.
+        x = 0;
+        for (int i = 0; i < o.Length; i++)
+        {
+            if (o[i] == '\n') { x = 0; continue; }
+            if (!char.IsWhiteSpace(o[i])) most = Math.Max(most, x + w[i]);
+            x += w[i] + t;
+        }
+        var broken = new string(o);
+        return new(Plain(broken, st, size, far, spans, true), broken, most, most, t);
+    }
+
+    static FormattedText Plain(string text, TextStyle st, double size, double width, List<TextSpan>? spans, bool left = false)
     {
         var face = new Typeface(Family(st.Font), st.Italic ? FontStyles.Italic : FontStyles.Normal, FontWeight.FromOpenTypeWeight(Math.Clamp(st.Weight, 1, 999)), FontStretches.Normal);
         var f = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, size, st.Color.Brush, 1)
         {
             MaxTextWidth = Math.Max(1, width),
-            TextAlignment = st.HAlign switch { "leading" => TextAlignment.Left, "trailing" => TextAlignment.Right, _ => TextAlignment.Center },
+            TextAlignment = left ? TextAlignment.Left : st.HAlign switch { "leading" => TextAlignment.Left, "trailing" => TextAlignment.Right, _ => TextAlignment.Center },
             LineHeight = Math.Max(1, size * face.FontFamily.LineSpacing + st.LineSpacing * size / st.Size),
         };
         // Words formatted one by one. Left plain when the formatting no longer matches the words.
@@ -188,39 +227,68 @@ public static class Draw
         return f;
     }
 
-    /// Words in a box, made smaller until they fit.
-    public static void Words(DrawingContext dc, string text, TextStyle st, Rect r, List<TextSpan>? spans = null)
+    static string Marker(string list, int i) => list switch { "bullet" => "\u2022  ", "dash" => "\u2013  ", "number" => $"{i + 1}.  ", "letter" => $"{(char)('a' + i % 26)}.  ", _ => "" };
+
+    /// The words as they are drawn: live words filled in, capitals, and a marker before each paragraph of a list.
+    public static (string Text, List<TextSpan>? Spans) Ready(string text, TextStyle st, List<TextSpan>? spans = null)
     {
         text = st.Cased(Tokens.Fill(text));
+        if (st.List == "none" || text.Trim() == "") return (text, spans);
+        var o = new List<TextSpan>();
+        int n = 0, from = 0;
+        bool starts = true;
+        foreach (var s in Fits(spans, text) ? spans! : [new() { Text = text }])
+        {
+            foreach (var part in Regex.Split(text.Substring(from, s.Text.Length), "(?<=\n)"))
+            {
+                if (part == "") continue;
+                if (starts && part.Trim() != "") { var m = s.With(Marker(st.List, n++)); m.Underline = m.Strike = null; o.Add(m); starts = false; }
+                o.Add(s.With(part));
+                if (part.EndsWith('\n')) starts = true;
+            }
+            from += s.Text.Length;
+        }
+        return (string.Concat(o.Select(s => s.Text)), o);
+    }
+
+    /// Words in a box, made smaller until they fit. `play` moves them; `id` is the text box they belong to.
+    public static void Words(DrawingContext dc, string text, TextStyle st, Rect r, List<TextSpan>? spans = null, TextAnimation? a = null, Playback? play = null, Guid id = default)
+    {
         if (text.Trim() == "" || r.Width < 1 || r.Height < 1 || st.Size <= 0) return;
-        var f = Layout(text, st, st.Size * Shrink(text, st, r, spans), r.Width, spans);
-        var at = new Point(r.X, st.VAlign switch { "top" => r.Y, "bottom" => r.Bottom - f.Height, _ => r.Y + (r.Height - f.Height) / 2 });
-        if (Fits(spans, text))
+        if (st.Scroll != null) { Scroll(dc, text, st, r, spans, play, id); return; }
+        (text, spans) = Ready(text, st, spans);
+        if (text.Trim() == "") return;
+        if (play?.Start == null) a = null;
+        Lettering Make() => new(text, st, r, spans, a);
+        (play?.Made(id, text, Make) ?? Make()).Paint(dc, a, play);
+    }
+
+    /// Timed from the clock, so every screen agrees.
+    static void Scroll(DrawingContext dc, string text, TextStyle st, Rect r, List<TextSpan>? spans, Playback? play, Guid id)
+    {
+        bool left = st.Scroll!.Direction == "left";
+        if (left) { var one = text.Trim().Replace("\n", "   "); if (one != text) spans = null; text = one; }
+        (text, spans) = Ready(text, st, spans);
+        if (text.Trim() == "") return;
+        Lettering Make()
         {
-            int start = 0;
-            foreach (var s in spans!)
-            {
-                if (s.Highlight != null && s.Text != "") dc.DrawGeometry(s.Highlight.Brush, null, f.BuildHighlightGeometry(at, start, s.Text.Length));
-                start += s.Text.Length;
-            }
+            var s = st.Clone();
+            s.Scroll = null; s.ShrinkToFit = false;
+            if (left) s.HAlign = "leading"; else s.VAlign = "top";
+            return new(text, s, left ? new(r.X, r.Y, 100000, r.Height) : r, spans, null);
         }
-        if (st.Shadow || st.Outline > 0)
+        var l = play?.Made(id, text, Make) ?? Make();
+        double span = left ? r.Width : r.Height, period = Math.Max(20, (left ? l.Size.Width : l.Size.Height) + Math.Max(0, st.Scroll.Gap));
+        double gone = play == null ? 0 : play.Now.Ticks / 1e7 * st.Scroll.Speed % period;
+        if (play != null) play.Moving = true;
+        dc.PushClip(new RectangleGeometry(r));
+        for (double at = -gone; at < span; at += period)
         {
-            var g = f.BuildGeometry(at);
-            if (st.Shadow)
-            {
-                // A soft shadow: the letters' outline drawn wider and fainter each time.
-                var sh = st.ShadowStyle ?? new();
-                dc.PushTransform(new TranslateTransform(sh.X, sh.Y));
-                const int steps = 4;
-                var c = new RGBA(sh.Color.R, sh.Color.G, sh.Color.B, sh.Color.A / steps).Brush;
-                for (int i = 0; i < steps; i++)
-                    dc.DrawGeometry(c, new Pen(c, sh.Blur * 2 * i / steps) { LineJoin = PenLineJoin.Round }, g);
-                dc.Pop();
-            }
-            if (st.Outline > 0) dc.DrawGeometry(null, new Pen(st.OutlineColor.Brush, st.Outline * 2) { LineJoin = PenLineJoin.Round }, g);
+            dc.PushTransform(new TranslateTransform(left ? at : 0, left ? 0 : at));
+            l.Paint(dc);
+            dc.Pop();
         }
-        dc.DrawText(f, at);
+        dc.Pop();
     }
 }
 
@@ -228,12 +296,18 @@ public static class Draw
 public class CanvasView : FrameworkElement
 {
     readonly Action<DrawingContext> draw;
-    readonly bool ticks;
-    public CanvasView(Action<DrawingContext> draw, bool ticks = false)
+    readonly Playback? play;
+    public CanvasView(Action<DrawingContext> draw, bool ticks = false, Playback? play = null)
     {
         this.draw = draw;
-        this.ticks = ticks;
+        this.play = play;
         ClipToBounds = true;
+        if (play != null)
+        {
+            // A Next that brings in more words changes the live state.
+            Loaded += (_, _) => { Live.Shared.Changed -= InvalidateVisual; Live.Shared.Changed += InvalidateVisual; InvalidateVisual(); };
+            Unloaded += (_, _) => { Live.Shared.Changed -= InvalidateVisual; play.Stop(); };
+        }
         if (!ticks) return;
         Loaded += (_, _) => { Live.Shared.Tick -= InvalidateVisual; Live.Shared.Tick += InvalidateVisual; };
         Unloaded += (_, _) => Live.Shared.Tick -= InvalidateVisual;
@@ -243,11 +317,19 @@ public class CanvasView : FrameworkElement
         double s = Math.Min(ActualWidth / Draw.W, ActualHeight / Draw.H);
         if (s <= 0) return;
         dc.PushTransform(new MatrixTransform(s, 0, 0, s, (ActualWidth - Draw.W * s) / 2, (ActualHeight - Draw.H * s) / 2));
-        draw(dc);
+        if (play == null) draw(dc); else play.Draw(this, () => draw(dc));
         dc.Pop();
     }
-    public static CanvasView Of(Slide s, Theme t, bool background, bool stillMedia = false) =>
-        new(dc => Draw.Slide(dc, s, t, background, stillMedia), s.Elements.Any(e => Tokens.Ticks(e.Text)));
+    /// Starts the words leaving. Returns how many seconds they take.
+    public double Leave()
+    {
+        if (play is not { Leaving: > 0, End: null }) return 0;
+        play.End = play.Now;
+        InvalidateVisual();
+        return play.Leaving;
+    }
+    public static CanvasView Of(Slide s, Theme t, bool background, bool stillMedia = false, Playback? play = null) =>
+        new(dc => Draw.Slide(dc, s, t, background, stillMedia, play), s.Elements.Any(e => Tokens.Ticks(e.Text)), play);
 }
 
 /// The media layer fills a screen of any shape.
@@ -281,6 +363,13 @@ public class LayerHost : Grid
         current = key == null ? null : make();
         if (current != null) Children.Add(current);
         double secs = edited || !IsLoaded ? 0 : t.Seconds;
+        // Words that animate out leave in their own time.
+        if (!edited && IsLoaded && old is CanvasView words && words.Leave() is > 0 and var last)
+        {
+            old.BeginAnimation(OpacityProperty, new DoubleAnimation { To = 0, Duration = TimeSpan.FromSeconds(last * 0.25), BeginTime = TimeSpan.FromSeconds(last * 0.75) });
+            RemoveLater(old, last);
+            old = null;
+        }
         if (secs <= 0) { if (old != null) Children.Remove(old); return; }
 
         var time = new Duration(TimeSpan.FromSeconds(secs));
@@ -372,36 +461,46 @@ public class ScreenView : Grid
         var m = !showMedia ? null : Now.Media?.Ref ?? (Now.Logo ? Lib.Show.Logo : null);
         media.Set(m == null ? null : (object?)Now.Media ?? m.Id, "", () => new MediaView(m!, Now.Media), sc?.MediaTransition ?? Now.MediaTransition, true);
 
-        SetSlide(slide, look.Layers.Contains("slide") ? Now.CurrentSlide : null, live, look, m == null, sc?.SlideTransition ?? Now.SlideTransition);
+        SetSlide(slide, look.Layers.Contains("slide") ? Now.CurrentSlide : null, live, look, m == null, sc?.SlideTransition ?? Now.SlideTransition, Now.SlideAt, Now.SlideClicks);
         SetSlide(announce, look.Layers.Contains("announcements") ? Now.PlaySlide(Now.Announcement) : null,
-            Lib.Presentation(Now.Announcement?.PresentationID), null, m == null, sc?.SlideTransition ?? Now.AnnounceTransition);
+            Lib.Presentation(Now.Announcement?.PresentationID), null, m == null, sc?.SlideTransition ?? Now.AnnounceTransition, Now.AnnouncementAt, null);
 
         var fade = new Transition("dissolve", (sc?.SlideTransition ?? Lib.Show.SlideTransition).Seconds);
         var up = look.Layers.Contains("props") ? Lib.Show.Props.Where(p => Now.Props.Contains(p.Id)).ToList() : [];
-        props.Set(up.Count == 0 ? null : string.Join(",", up.Select(p => p.Id)), Json.Write(up), () => new CanvasView(dc =>
+        props.Set(up.Count == 0 ? null : string.Join(",", up.Select(p => p.Id)), Json.Write(up), () =>
         {
-            foreach (var e in up.SelectMany(p => p.Elements)) Draw.Element(dc, e, Lib.DefaultTheme, false);
-        }, up.SelectMany(p => p.Elements).Any(e => Tokens.Ticks(e.Text))), fade, false);
+            var es = up.SelectMany(p => p.Elements).ToList();
+            var play = es.Any(e => Scrolls(e, Lib.DefaultTheme)) ? new Playback() : null;
+            return new CanvasView(dc => { foreach (var e in es) Draw.Element(dc, e, Lib.DefaultTheme, false, play); }, es.Any(e => Tokens.Ticks(e.Text)), play);
+        }, fade, false);
 
         var msg = look.Layers.Contains("messages") ? Now.Message : null;
         var def = Lib.Show.Messages.FirstOrDefault(d => d.Id == msg?.Id);
-        message.Set(def == null ? null : msg, def == null ? "" : Json.Write(def.Box) + Json.Write(def.Style) + Json.Write(def.Fill), () => new CanvasView(dc =>
-            Draw.Element(dc, new() { Text = msg!.Value.Text, Box = def!.Box, Style = def.Style, Fill = def.Fill }, Lib.DefaultTheme, false), Tokens.Ticks(msg!.Value.Text)), fade, false);
+        message.Set(def == null ? null : msg, def == null ? "" : Json.Write(def.Box) + Json.Write(def.Style) + Json.Write(def.Fill), () =>
+        {
+            var e = new SlideElement { Text = msg!.Value.Text, Box = def!.Box, Style = def.Style, Fill = def.Fill };
+            var play = def.Style.Scroll != null ? new Playback() : null;
+            return new CanvasView(dc => Draw.Element(dc, e, Lib.DefaultTheme, false, play), Tokens.Ticks(e.Text), play);
+        }, fade, false);
     }
 
+    static bool Scrolls(SlideElement e, Theme t) => e.Kind == "text" && (e.Style ?? t.Text).Scroll != null;
+
     /// A screen whose look sets a theme (the stream's lower third) shows the words as one block in it.
-    static void SetSlide(LayerHost host, PlaySlide? ps, Presentation? p, ScreenLook? look, bool background, Transition t)
+    static void SetSlide(LayerHost host, PlaySlide? ps, Presentation? p, ScreenLook? look, bool background, Transition t, DateTime at, List<DateTime>? clicks)
     {
         var s = ps?.Slide;
         var theme = p == null ? null : Lib.ThemeFor(p);
         if (s != null && p != null && look != null && (look.ThemeID != null || look.LowerThirdID != null))
         {
             s = s.Flattened;
-            if (s.Elements.Count == 0) s = null;
+            if (s.Elements.Count == 0) s = null; else s.Elements[0].Id = s.Id;          // the same words each time
             theme = Lib.Theme(p.StreamThemeID) ?? Lib.Theme(look.ThemeID) ?? Lib.Theme(Defaults.LowerThird) ?? theme;
         }
-        host.Set(s == null ? null : (s.Id, theme!.Id), s == null ? "" : Json.Write(s.Elements) + Json.Write(theme) + s.Background?.HexString + background,
-            () => CanvasView.Of(s!, theme!, background), t, false);
+        // The same slide shown again plays its animation again.
+        bool moves = s != null && s.Elements.Any(e => e.Kind == "text" && TextAnimation.For(e, theme!.Text) != null), scrolls = s != null && s.Elements.Any(e => Scrolls(e, theme!));
+        host.Set(s == null ? null : (s.Id, theme!.Id), s == null ? "" : Json.Write(s.Elements) + Json.Write(theme) + s.Background?.HexString + background + (moves ? at.Ticks : 0),
+            () => CanvasView.Of(s!, theme!, background, false, moves || scrolls ? new() { Start = at, Clicks = clicks } : null), t, false);
     }
 }
 

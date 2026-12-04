@@ -133,6 +133,37 @@ public abstract class FieldPanel : DockPanel
         return b;
     }
 
+    /// Letter spacing, capitals, lists, shadow, glow, gradient, boxes behind lines and scrolling.
+    protected void Effects(Func<TextStyle> look, Action<Action<TextStyle>> edit)
+    {
+        ComboBox Pick(string[] ids, string[] titles, Func<TextStyle, string> get, Action<TextStyle, string> set, string tip)
+        {
+            var c = Choice(titles, () => Array.IndexOf(ids, get(look())), i => edit(s => set(s, ids[i])), tip);
+            c.Width = 124; c.Margin = new(0, 0, 4, 0);
+            return c;
+        }
+        Head("Text effects");
+        Row("Capitals", Pick(["asTyped", "title", "sentence", "lower"], ["As typed", "Title Case", "Sentence case", "lowercase"], s => s.Capitalization, (s, v) => s.Capitalization = v, "All caps comes before this"));
+        Row("List", Pick(["none", "bullet", "dash", "number", "letter"], ["None", "\u2022 Bullets", "\u2013 Dashes", "1. Numbers", "a. Letters"], s => s.List, (s, v) => s.List = v, "A bullet or number before each paragraph"));
+        Row("Letters", Number(() => look().Tracking, v => edit(s => s.Tracking = v), -10, 40, "Space between letters; 0 is the font's own"));
+        TextShadow Shade(TextStyle s) { s.Shadow = true; return s.ShadowStyle ??= new(); }
+        TextShadow Sh() => look().ShadowStyle ?? new();
+        TextBox Short(TextBox t) { t.Width = 46; return t; }
+        Row("Shadow", Color("Shadow color", () => look().Shadow ? Sh().Color : null, c => edit(s => Shade(s).Color = c), () => edit(s => s.Shadow = false)),
+            Short(Number(() => Sh().Blur, v => edit(s => Shade(s).Blur = v), 0, 60, "How soft the shadow is")), Short(Number(() => Sh().X, v => edit(s => Shade(s).X = v), -40, 40, "How far to the right")),
+            Short(Number(() => Sh().Y, v => edit(s => Shade(s).Y = v), -40, 40, "How far down")));
+        Row("Glow", Color("Light around the letters", () => look().Glow?.Color, c => edit(s => (s.Glow ??= new()).Color = c), () => edit(s => s.Glow = null)),
+            Number(() => look().Glow?.Radius ?? 0, v => edit(s => (s.Glow ??= new()).Radius = v), 2, 60, "How far the glow reaches"));
+        Row("Fades to", Color("A second color the words fade to", () => look().Gradient?.Color, c => edit(s => (s.Gradient ??= new()).Color = c), () => edit(s => s.Gradient = null)),
+            Number(() => look().Gradient?.Angle ?? 0, v => edit(s => (s.Gradient ??= new()).Angle = v), 0, 360, "Which way, in degrees: 90 is top to bottom, 0 left to right"));
+        Row("Line box", Color("A box behind each line of words", () => look().LineBox?.Color, c => edit(s => (s.LineBox ??= new()).Color = c), () => edit(s => s.LineBox = null)),
+            Number(() => look().LineBox?.Padding ?? 0, v => edit(s => (s.LineBox ??= new()).Padding = v), 0, 60, "Space around the words"),
+            Number(() => look().LineBox?.Radius ?? 0, v => edit(s => (s.LineBox ??= new()).Radius = v), 0, 40, "How rounded the corners are"));
+        Row("Scroll", Pick(["", "left", "up"], ["Still", "Right to left", "Bottom to top"], s => s.Scroll?.Direction ?? "", (s, v) => { if (v == "") s.Scroll = null; else (s.Scroll ??= new()).Direction = v; }, "Words that run through their box on the screens"));
+        Row("", Ui.Text("Speed ", 12, Ui.Muted), Number(() => look().Scroll?.Speed ?? 0, v => edit(s => (s.Scroll ??= new()).Speed = v), 20, 600, "Points a second; the slide is 1920 wide"),
+            Ui.Text("Gap ", 12, Ui.Muted), Number(() => look().Scroll?.Gap ?? 0, v => edit(s => (s.Scroll ??= new()).Gap = v), 0, 1200, "Space before the words come around again"));
+    }
+
     protected void Head(string s) { var h = Ui.Caps(s); h.Margin = new(0, panel.Children.Count == 0 ? 0 : 18, 0, 6); panel.Children.Add(h); }
     protected void Row(string label, params UIElement[] items)
     {
