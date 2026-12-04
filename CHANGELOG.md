@@ -5,6 +5,10 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 
 ## Unreleased
 
+### Added
+- Windows: a first version of the app, HCOG Presenter, in `Windows`. It reads and writes the same library format.
+  `Windows/README.md` lists what it does not do yet.
+
 ## 0.2.0 - 2026-12-01
 
 ### Added
