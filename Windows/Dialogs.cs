@@ -67,6 +67,60 @@ public static class Dialogs
             })) { Lib.Add(made!); owner.OpenNew(made!); }
     }
 
+    public static void Import(Window owner) => ImportWindow(owner).ShowDialog();
+
+    /// Where to import from, then what came of it.
+    public static Window ImportWindow(Window? owner, string? workspace = null)
+    {
+        workspace ??= ProPresenter.Workspace;
+        var w = new Window
+        {
+            Title = "Import", Owner = owner, Width = 560, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.Surface, Foreground = Ui.Ink, FontFamily = Ui.Font, FontSize = 13,
+        };
+        TextBlock Wrapped(string s, Brush? color = null) { var t = Ui.Text(s, 13, color); t.TextWrapping = TextWrapping.Wrap; t.TextTrimming = TextTrimming.None; t.Margin = new(0, 0, 0, 10); return t; }
+        var results = new StackPanel { Margin = new(0, 14, 0, 0) };
+        var buttons = new WrapPanel();
+        bool busy = false;
+        async void Run(params string[] paths)
+        {
+            busy = true; buttons.IsEnabled = false;
+            results.Children.Clear();
+            results.Children.Add(Wrapped("Reading the files…", Ui.Muted));
+            Importer.Result? r = null; string? problem = null;
+            try { r = await Importer.Run(paths); }
+            catch (Exception e) when (Importer.IsFileError(e)) { problem = e.Message; }
+            results.Children.Clear();
+            results.Children.Add(Wrapped(r?.Summary ?? $"Nothing was imported: {problem}", r == null ? Ui.Danger : null));
+            var lines = r == null ? [] : r.Problems.Select(p => "Problem: " + p).Concat(r.Playlists.Select(p => "Service added: " + p)).Concat(r.Added.Select(p => "Added: " + p)).Concat(r.Skipped.Select(p => "Already here: " + p)).ToList();
+            if (lines.Count > 0)
+            {
+                var list = Lines(string.Join("\n", lines), 240);
+                list.IsReadOnly = true;
+                results.Children.Add(list);
+            }
+            busy = false; buttons.IsEnabled = true;
+        }
+        if (workspace != null) buttons.Children.Add(Ui.Button("Import everything", () => Run(workspace), workspace, true));
+        buttons.Children.Add(Ui.Button("Choose files", () =>
+        {
+            var d = new Microsoft.Win32.OpenFileDialog { Filter = "ProPresenter presentations|*.pro;*.pro6", Multiselect = true };
+            if (d.ShowDialog(w) == true) Run(d.FileNames);
+        }));
+        buttons.Children.Add(Ui.Button("Choose a folder", () =>
+        {
+            var d = new Microsoft.Win32.OpenFolderDialog();
+            if (d.ShowDialog(w) == true) Run(d.FolderName);
+        }));
+        var close = Ui.Button("Close", w.Close);
+        close.IsCancel = true; close.HorizontalAlignment = HorizontalAlignment.Right; close.Margin = new(0, 14, 0, 0);
+        w.Closing += (_, e) => e.Cancel = busy;
+        var all = Ui.Column(Wrapped("Bring in songs and services saved from ProPresenter 6 or 7. Your ProPresenter files are only read, never changed, and anything already in your library by the same name is left as it is."), buttons, results, close);
+        all.Margin = new(18);
+        w.Content = new Border { Background = Ui.Surface, Child = all };
+        return w;
+    }
+
     public static void Scripture(MainWindow owner)
     {
         var p = new StackPanel();

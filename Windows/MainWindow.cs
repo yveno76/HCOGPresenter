@@ -281,6 +281,7 @@ public class MainWindow : Window
         var add = new WrapPanel { Margin = new(10, 0, 6, 8) };
         add.Children.Add(Ui.Button("New song", () => Dialogs.NewSong(this), "Paste lyrics (Ctrl+Shift+N)"));
         add.Children.Add(Ui.Button("Scripture", () => Dialogs.Scripture(this), "Look up a passage (Ctrl+Shift+B)"));
+        add.Children.Add(Ui.Button("Import", () => Dialogs.Import(this), "Bring in presentations saved from ProPresenter"));
         left.Children.Add(add);
         left.Children.Add(list);
         FillLibrary(list);

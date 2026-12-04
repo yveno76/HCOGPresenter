@@ -32,7 +32,7 @@ public class Store
     bool showDirty;
     readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromSeconds(0.6) };
     /// What to put back: a presentation as it was (null for one that wasn't there), the show as it was, or both.
-    record Step(Guid? Id, string? Presentation, string? Show);
+    record Step(Guid? Id, string? Presentation, string? Show, List<Step>? Parts = null);
     readonly Stack<Step> undo = new(), redo = new();
 
     Store(string root)
@@ -256,13 +256,41 @@ public class Store
         Notify();
     }
 
-    void Did(Step s) { undo.Push(s); redo.Clear(); }
+    void Did(Step s) { if (together != null) together.Add(s); else { undo.Push(s); redo.Clear(); } }
+
+    List<Step>? together;
+    bool quiet;
+
+    /// Many edits as one undo step, with the windows brought up to date once at the end.
+    public void AsOne(Action edits)
+    {
+        var steps = together = [];
+        try { Quietly(edits); }
+        finally
+        {
+            together = null;
+            if (steps.Count > 0) Did(new(null, null, null, steps));
+        }
+    }
+    void Quietly(Action edits)
+    {
+        quiet = true;
+        try { edits(); }
+        finally { quiet = false; Notify(); }
+    }
+
     public void Undo() { if (undo.TryPop(out var s)) redo.Push(PutBack(s)); }
     public void Redo() { if (redo.TryPop(out var s)) undo.Push(PutBack(s)); }
 
     /// Returns the step that takes it back again.
     Step PutBack(Step s)
     {
+        if (s.Parts is { } parts)
+        {
+            var taken = new List<Step>();
+            Quietly(() => { foreach (var p in Enumerable.Reverse(parts)) taken.Add(PutBack(p)); });
+            return new(null, null, null, taken);
+        }
         var back = new Step(s.Id, Presentation(s.Id) is { } now ? Json.Write(now) : null, s.Show == null ? null : Json.Write(Show));
         if (s.Presentation != null) Replace(Json.Read<Presentation>(s.Presentation));
         else if (s.Id is { } id) Remove(id);
@@ -274,6 +302,7 @@ public class Store
 
     void Notify()
     {
+        if (quiet) return;
         if (!ReadOnly) { saveTimer.Stop(); saveTimer.Start(); }
         Live.Shared?.LibraryChanged();
         Changed?.Invoke();

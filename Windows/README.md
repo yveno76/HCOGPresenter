@@ -25,7 +25,8 @@ Video and music playback and real display outputs need checking by hand.
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
 - MIDI, OSC, RossTalk, TCP/UDP and HTTP control, the web remote and the presentation API
 - Following ProPresenter or the band, Director sync, and the Claude connector
-- Importing from ProPresenter, Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
+- Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
+- Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
 - Editors for macros, stage layouts, overlays and messages, and for what a slide does when it goes live
 - Chords on the stage display, text build animations, glow, gradient and line box effects, scrolling text and lower third designs
 - Videos inside a slide and video theme backgrounds (a placeholder shows instead)

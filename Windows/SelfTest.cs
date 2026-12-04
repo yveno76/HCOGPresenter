@@ -104,6 +104,17 @@ public static class SelfTest
             Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, name + ".png"));
         }
         await Editor(folder, w, holy.Id);
+        await Imports(folder);
+        var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
+        import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
+        import.Show();
+        Find<System.Windows.Controls.Button>(import).First(b => b.IsDefault || Equals(b.Content, "Import everything")).RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        await Task.Delay(1500);
+        var page = (FrameworkElement)import.Content;
+        Save(page, (int)page.ActualWidth, (int)page.ActualHeight, Path.Combine(folder, "import.png"));
+        Check("import: the window reports what came in", Find<System.Windows.Controls.TextBox>(import).Any(t => t.Text.Contains("Added: Older")));
+        import.Close();
+        lib.Undo();
         w.Close();
 
         // Saved and read again
@@ -206,6 +217,84 @@ public static class SelfTest
         w.ShowState(false, false);
     }
 
+    // Files like ProPresenter's, written here with made-up words
+
+    static byte[] F(int field, params byte[][] parts)
+    {
+        var body = parts.SelectMany(p => p).ToArray();
+        return [.. V((ulong)field << 3 | 2), .. V((ulong)body.Length), .. body];
+    }
+    static byte[] V(ulong v)
+    {
+        var o = new List<byte>();
+        for (; v > 127; v >>= 7) o.Add((byte)(v | 128));
+        return [.. o, (byte)v];
+    }
+    static byte[] F(int field, string s) => F(field, System.Text.Encoding.UTF8.GetBytes(s));
+    static byte[] N(int field, int v) => [.. V((ulong)field << 3), .. V((ulong)v)];
+    static byte[] D(int field, double v) => [.. V((ulong)field << 3 | 1), .. BitConverter.GetBytes(v)];
+
+    static async Task Imports(string folder)
+    {
+        var lib = Store.Shared;
+        const string rtf = @"{\rtf1\ansi\ansicpg1252{\fonttbl\f0\fnil\fcharset0 Georgia-Bold;}{\colortbl;\red255\green0\blue0;}{\*\expandedcolortbl;;}\pard\qc\f0\fs100 \cf1 ";
+        byte[] Text(string words, double y, params byte[][] chords) => F(1, F(1,
+            F(3, F(1, D(1, 0), D(2, y)), F(2, D(1, 960), D(2, 270))), F(13, F(3, [F(1, F(9, "Georgia")), .. chords]), F(5, rtf + words + "}"), N(6, 2))));
+        byte[] Cue(string id, bool on, params byte[][] texts) => F(13, F(1, F(1, id)), N(12, on ? 1 : 0),
+            F(10, N(9, 11), F(23, F(2, F(1, [.. texts, F(6, D(1, 960), D(2, 540))]), F(2, F(1, rtf + "Softly}"))))),
+            F(10, N(9, 2), F(20, F(5, F(2, F(1, "file:///Users/someone/none.mp4"), F(4, F(2, "Media/hill.png")))))));
+        byte[] Group(string id, string name, params string[] cues) => F(12, [F(1, F(1, F(1, id)), F(2, name)), .. cues.Select(c => F(2, F(1, c)))]);
+        byte[] Song(string name) =>
+        [
+            .. F(2, F(1, "song")), .. F(3, name), .. F(14, F(1, "A. Writer"), N(6, 1234)),
+            .. F(11, F(1, F(1, "order")), F(2, "Sunday"), F(3, F(1, "g2")), F(3, F(1, "g1")), F(3, F(1, "g2"))),
+            .. Group("g1", "Verse 1", "c1", "c2"), .. Group("g2", "Chorus", "c2"),
+            .. Cue("c1", true, Text(@"Test words caf\'e9\" + "\n" + @"and it\uc0\u8217 s fine", 0, F(13, F(1, N(1, 5)), F(7, "G")))),
+            .. Cue("c2", false, Text("Above", 0), Text(@"\super 1\nosupersub Below", 270)),
+            .. Cue("c3", true, Text("Left over", 0)),
+        ];
+        var ws = Path.Combine(folder, "workspace");
+        foreach (var d in new[] { @"Libraries\Songs", "Playlists", "Media" }) Directory.CreateDirectory(Path.Combine(ws, d));
+        string At(string name) => Path.Combine(ws, "Libraries", "Songs", name);
+        Save(new DrawingVisual(), 4, 4, Path.Combine(ws, "Media", "hill.png"));
+        File.WriteAllBytes(At("Test Song (Live) [feat.pro"), Song("Test Song"));
+        File.WriteAllBytes(At("Cut short.pro"), Song("Cut short")[..300]);
+        File.WriteAllText(At("Broken.pro"), "not a presentation");
+        string B64(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
+        File.WriteAllText(At("Older.pro6"), $"""
+            <RVPresentationDocument CCLIAuthor="B. Writer" selectedArrangementID="a"><array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="g" color="0 0 1 1"><array>
+            <RVDisplaySlide enabled="true" notes="Slow"><array><RVTextElement><NSString rvXMLIvarName="RTFData">{B64(rtf + "Older words}")}</NSString></RVTextElement></array></RVDisplaySlide></array></RVSlideGrouping></array>
+            <array rvXMLIvarName="arrangements"><RVSongArrangement name="Twice" uuid="a"><array rvXMLIvarName="groupIDs"><NSString>g</NSString><NSString>g</NSString></array></RVSongArrangement></array></RVPresentationDocument>
+            """);
+        byte[] Item(string name, byte[] what) => F(1, F(2, name), what);
+        File.WriteAllBytes(Path.Combine(ws, "Playlists", "Library"), F(3, F(12, F(1, F(2, "Test service"), F(13,
+            Item("Start", F(3, F(1, D(1, 1), D(4, 1)))), Item("Test Song", F(4, F(1, F(4, F(2, "Libraries/Songs/Test Song (Live) [feat.pro"))))), Item("Missing", F(4, F(1, F(4, F(2, "Libraries/Songs/Gone.pro"))))))))));
+
+        int had = lib.Presentations.Count;
+        var r = await Importer.Run([ws]);
+        Check("import: songs and services come in, and a broken file is reported", r.Added.Order().SequenceEqual(["Cut short", "Older", "Test Song (Live)"]) && r.Playlists is ["Test service"]
+            && r.Problems.Count == 2 && r.Problems.Any(p => p.StartsWith("Broken")) && r.Problems.Any(p => p.Contains("Missing")));
+        var song = lib.Presentations.First(p => p.Name == "Test Song (Live)");
+        Check("import: groups, order and leftover slides", song.Groups.Select(g => g.Name).SequenceEqual(["Verse 1", "Chorus", "Other Slides"]) && song.Ordered().Count == 4
+            && song.Groups.SelectMany(g => g.Slides).Select(s => s.Id).Distinct().Count() == 4 && song is { Kind: "song", Ccli: { Author: "A. Writer", SongNumber: "1234" } });
+        var s1 = song.Groups[0].Slides[0]; var s2 = song.Groups[0].Slides[1];
+        Check("import: words, notes, chords and media", s1.PlainText == "Test words café\nand it’s fine" && s1 is { Notes: "Softly", Enabled: true, Media.Name: "hill.png" } && s1.Chords == "Test [G]words café\nand it’s fine");
+        Check("import: one block of words follows the theme", s1.Elements is [{ Style: null, Box.IsSafe: true }]);
+        Check("import: several keep their places and look", !s2.Enabled && s2.Elements is [_, { Text: "1 Below", Box: { X: 0, Y: 540, W: 1920, H: 540 }, Style: { Font: "Georgia", Weight: 700, Size: 100, HAlign: "center", VAlign: "bottom", Color.HexString: "#FF0000" } }]);
+        var older = lib.Presentations.First(p => p.Name == "Older");
+        Check("import: ProPresenter 6", older.Ordered().Count == 2 && older.Groups[0] is { Color.HexString: "#0000FF", Slides: [{ PlainText: "Older words", Notes: "Slow" }] });
+        var service = lib.Show.Playlists.First(p => p.Name == "Test service");
+        Check("import: the service holds the song", service.Items.Select(i => i.Kind.Case).SequenceEqual(["header", "presentation"]) && service.Items[1].PresentationID == song.Id);
+        var again = await Importer.Run([ws]);
+        Check("import: a second time adds nothing", again.Added.Count == 0 && again.Playlists.Count == 0 && lib.Presentations.Count == had + 3);
+        lib.Undo();
+        Check("import: one undo takes it all back", lib.Presentations.Count == had && lib.Show.Playlists.All(p => p.Name != "Test service"));
+        lib.Redo();
+        Check("import: redo brings it back", lib.Presentations.Count == had + 3 && lib.Show.Playlists.First(p => p.Name == "Test service").Items.Count == 2);
+        lib.Undo();
+        lib.SaveNow();
+    }
+
     static RenderTargetBitmap Save(Visual v, int width, int height, string file)
     {
         var bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
@@ -215,6 +304,8 @@ public static class SelfTest
         png.Save(f);
         return bmp;
     }
+    static IEnumerable<T> Find<T>(DependencyObject o) where T : DependencyObject => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i))
+        .SelectMany(c => c is T t ? [t, .. Find<T>(c)] : Find<T>(c));
     static int Colors(BitmapSource b)
     {
         var px = new int[b.PixelWidth * b.PixelHeight];
