@@ -649,6 +649,7 @@ public static class SelfTest
         async Task<JsonNode> Get(string path) => JsonNode.Parse(await web.GetStringAsync(path))!;
         async Task<bool> Say(string command) => (await web.PostAsync("/api/command", new System.Net.Http.StringContent(command))).IsSuccessStatusCode;
         Check("remote: the page opens", (await web.GetStringAsync("/")).Contains("HCOG Presenter Remote"));
+        Check("remote: the stage page opens, and only its data needs the password", (await web.GetStringAsync("/stage")).Contains("HCOG Presenter Stage") && Ask("/stage/", phone) == 200 && Ask("/stage", here, "POST") == 405 && Ask("/api/status", phone) == 401);
         var song = lib.Presentations.First(p => p.Name == "Doxology");
         Check("remote: a slide is put up", (await web.GetAsync($"/api/trigger?presentation={song.Id}&slide=2")).IsSuccessStatusCode && live.Slide is { Index: 1 } && live.Slide.PresentationID == song.Id);
         Check("remote: the status follows it", await Get("/api/status") is var st && (string)st["presentation"]! == "Doxology" && (int)st["slideNumber"]! == 2 && (string)st["current"]! == live.CurrentSlide!.Slide.PlainText);

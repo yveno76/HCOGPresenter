@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="remote.html" LogicalName="remote.html" />
+    <EmbeddedResource Include="stage.html" LogicalName="stage.html" />
     <Content Include="..\Resources\Bibles\KJV.json" Link="Bibles\KJV.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\NOTICE" Link="NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />

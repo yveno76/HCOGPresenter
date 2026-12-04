@@ -17,6 +17,11 @@ No screen has an output at first: choose a display for each one under Screens.
 Turn on the remote under Remote, set a password and let other devices connect. It is off at first, and then only this PC
 can reach it. The same addresses as the Mac app's (`/api/status`, `/api/command` and so on) work for other controllers.
 
+For musicians and speakers, add `/stage` to the address, such as `http://192.168.1.5:57133/stage`. It shows the words now
+and next, the section, notes, running timers, the time and stage messages, as large as fits the phone or tablet. It has no
+buttons, but it uses the remote's password, so anyone who has that can also open the remote. Set the phone to keep its
+screen on. The Mac app doesn't have this page.
+
 ## Backups
 
 Slides and settings are copied every day to `Backups` in the library, and the newest 30 copies are kept. Media is not

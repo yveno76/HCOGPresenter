@@ -220,9 +220,10 @@ public static class RemoteApi
     static double Unix(DateTime d) => (d.ToUniversalTime() - DateTime.UnixEpoch).TotalSeconds;
     static readonly PasswordGuard guard = new();
 
-    static readonly Lazy<byte[]> page = new(() =>
+    static readonly Lazy<byte[]> page = Page("remote.html"), stage = Page("stage.html");
+    static Lazy<byte[]> Page(string name) => new(() =>
     {
-        using var s = typeof(RemoteApi).Assembly.GetManifestResourceStream("remote.html")!;
+        using var s = typeof(RemoteApi).Assembly.GetManifestResourceStream(name)!;
         var b = new byte[s.Length];
         s.ReadExactly(b);
         return b;
@@ -232,7 +233,8 @@ public static class RemoteApi
     {
         var path = r.Path.Length > 1 ? r.Path.TrimEnd('/') : r.Path;
         bool get = r.Method is "GET" or "HEAD";
-        if (path is "/" or "" or "/index.html" or "/remote") return get ? new(200, "text/html; charset=utf-8", page.Value) : Response.Error(405, "method not allowed");
+        // The pages hold nothing private; what they ask for needs the password.
+        if ((path is "/" or "" or "/index.html" or "/remote" ? page : path == "/stage" ? stage : null) is { } html) return get ? new(200, "text/html; charset=utf-8", html.Value) : Response.Error(405, "method not allowed");
         if (!path.StartsWith("/api/")) return Response.Error(404, "not found");
         if ((Browser(r) ?? Password(r)) is { } refused) return refused;
         if (!get && r.Method != "POST") return Response.Error(405, "method not allowed");
@@ -304,7 +306,7 @@ public static class RemoteApi
             slideIndex = Now.Slide?.Index ?? -1, slideNumber = Now.Slide?.Index + 1 ?? 0, slideCount = live?.Ordered().Count ?? 0,
             current = cur?.Slide.PlainText ?? "", next = next?.Slide.PlainText ?? "", group = cur?.Group.Name ?? "", groupColor = cur?.Group.Color.HexString ?? "", nextGroup = next?.Group.Name ?? "", notes = cur?.Slide.Notes ?? "",
             look = Lib.CurrentLook.Name, lookID = Id(Lib.CurrentLook.Id), stageMessage = Now.StageMessage ?? "", message = Now.Message?.Text ?? "", logo = Now.Logo,
-            announcement = Lib.Presentation(Now.Announcement?.PresentationID)?.Name ?? "", media = Now.Media?.Ref.Name ?? "", props = Lib.Show.Props.Where(p => Now.Props.Contains(p.Id)).Select(p => p.Name),
+            announcement = Lib.Presentation(Now.Announcement?.PresentationID)?.Name ?? "", media = Now.Media?.Ref.Name ?? "", video = Now.VideoRemaining is { } left ? Live.Format(left) : "", props = Lib.Show.Props.Where(p => Now.Props.Contains(p.Id)).Select(p => p.Name),
             timers = Lib.Show.Timers.Select(t => new { id = Id(t.Id), name = t.Name, value = Live.Format(Now.TimerValue(t)), seconds = Now.TimerValue(t), running = Now.Timers.GetValueOrDefault(t.Id)?.Running ?? false }),
             playlist = pl?.Name ?? "", playlistID = Id(pl?.Id), itemIndex = Now.Slide?.ItemIndex ?? Now.FocusItem ?? -1,
         };

@@ -15,6 +15,7 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 - Windows: a macro editor, and steps that run when a slide goes live. Macros that keep starting each other are stopped.
 - Windows: a stage layout editor, and a choice of layout for each stage screen and look.
 - Windows: a daily backup of slides and settings, in the Mac app's format, and a way to restore one.
+- Windows: a stage display for phones and tablets, at `/stage` on the web remote.
 - Windows: lower thirds, with an editor and a choice for each screen and look.
 - Windows: text effects (glow, gradients, boxes behind lines, letter spacing, lists, scrolling) and words that animate in, by themselves or with each Next.
 - Windows: a timer editor, with service times and steps that run at a set time.

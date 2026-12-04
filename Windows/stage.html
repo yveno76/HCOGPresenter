@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>HCOG Presenter Stage</title>
+<style>
+:root { --fg: #FFFFFF; --accent: #CAE7F9; --line: rgba(230,231,232,.2); --dim: rgba(230,231,232,.7); --over: #FF6B5E; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--fg); overflow: hidden; }
+body {
+  position: fixed; inset: 0; display: flex; flex-direction: column; gap: 8px;
+  font-family: Figtree, Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  padding: calc(8px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+}
+#top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; font-size: clamp(18px, 3.4vmin, 34px); font-variant-numeric: tabular-nums; }
+#clock { font-weight: 700; margin-left: auto; }
+#timers { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+#timers b.over { color: var(--over); }
+.k { font-size: clamp(13px, 2.2vmin, 22px); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+#message { background: var(--accent); color: #121212; font-weight: 800; font-size: clamp(22px, 5vmin, 54px); line-height: 1.2; text-align: center;
+  border-radius: 10px; padding: 8px 14px; max-height: 35%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#off { color: #121212; background: var(--over); font-weight: 700; text-align: center; border-radius: 10px; padding: 6px; }
+#words { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.part { min-height: 0; display: flex; flex-direction: column; }
+#now { flex: 2.2; }
+#then { flex: 1; border-top: 1px solid var(--line); padding-top: 6px; color: var(--dim); }
+.fit { flex: 1; min-height: 0; overflow: hidden; font-weight: 700; line-height: 1.18; white-space: pre-wrap; }
+#notes { border-top: 1px solid var(--line); padding-top: 6px; font-size: clamp(16px, 2.8vmin, 28px); max-height: 22%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent); }
+#pw { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 24px; }
+#pw > * { width: 100%; max-width: 420px; margin: 0 auto; }
+#pw input, #pw button { font: inherit; font-size: 18px; padding: 14px; border-radius: 10px; border: 1px solid var(--line); }
+#pw input { background: #181818; color: var(--fg); }
+#pw button { background: var(--accent); color: #121212; font-weight: 700; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="off" role="status" hidden>Not connected</div>
+<div id="top"><span class="k" id="group"></span><span id="timers"></span><span id="clock"></span></div>
+<div id="message" role="status" hidden></div>
+<div id="words">
+  <div class="part" id="now"><div class="fit" id="cur"></div></div>
+  <div class="part" id="then" hidden><div class="k" id="nextK"></div><div class="fit" id="next"></div></div>
+</div>
+<div id="notes" hidden></div>
+<form id="pw" hidden>
+  <label for="pwIn">Remote password</label>
+  <input id="pwIn" type="password" autocomplete="current-password">
+  <button>Show the stage display</button>
+  <div id="err" role="alert"></div>
+</form>
+
+<script>
+(function () {
+  // The password is kept for this tab only, and shared with the remote page in it.
+  var KEY = 'hcogpresenter.remote.password', pw = '';
+  try { pw = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+  var $ = function (id) { return document.getElementById(id); };
+  function set(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
+  function show(id, on) { $(id).hidden = !on; }
+
+  // The largest size at which everything fits, without breaking a word.
+  function fit(el, most) {
+    if (!el.clientHeight) return;
+    var lo = 10, hi = most;
+    while (hi - lo > 0.5) {
+      var mid = (lo + hi) / 2;
+      el.style.fontSize = mid + 'px';
+      if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) lo = mid; else hi = mid;
+    }
+    el.style.fontSize = lo + 'px';
+  }
+  var fitted = '';
+  function fitAll() {
+    var c = $('cur'), n = $('next');
+    var key = [c.textContent, n.textContent, c.clientWidth, c.clientHeight, n.clientHeight].join('|');
+    if (key === fitted) return;
+    fitted = key;
+    fit(c, 200);
+    // What comes next never looks like what is up now.
+    fit(n, Math.max(14, parseFloat(c.style.fontSize) * 0.7 || 60));
+  }
+
+  function render(s) {
+    set('group', [s.group, s.slideNumber ? s.slideNumber + ' of ' + s.slideCount : ''].filter(Boolean).join(' · '));
+    set('cur', s.current);
+    set('next', s.next);
+    set('nextK', s.nextGroup ? 'Next  ' + s.nextGroup : 'Next');
+    show('then', !!s.next);
+    set('notes', s.notes); show('notes', !!s.notes);
+    set('message', s.stageMessage); show('message', !!s.stageMessage);
+    var box = $('timers'); box.textContent = '';
+    function time(name, value, over) {
+      var t = document.createElement('span'), b = document.createElement('b');
+      t.textContent = name + ' '; b.textContent = value; if (over) b.className = 'over';
+      t.appendChild(b); box.appendChild(t);
+    }
+    s.timers.forEach(function (t) { if (t.running) time(t.name, t.value, t.seconds < 0); });
+    if (s.video) time('Video', s.video, false);
+    fitAll();
+  }
+
+  // A wrong password is forgotten at once, so it is never sent again and counted as another guess.
+  function lock(why) {
+    pw = '';
+    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    set('err', why); show('off', false); show('pw', true); $('pwIn').value = ''; $('pwIn').focus();
+  }
+  function poll() {
+    var stop = new AbortController(), late = setTimeout(function () { stop.abort(); }, 4000), again = true;
+    fetch('/api/status', { signal: stop.signal, headers: pw ? { 'X-Password': pw } : {} }).then(function (r) {
+      if (r.status === 401 || r.status === 429) {
+        again = false;
+        lock(r.status === 429 ? 'Too many wrong passwords. Wait a minute, then try again.' : pw ? 'That password is not right.' : '');
+        return;
+      }
+      if (!r.ok) throw new Error();
+      return r.json().then(function (s) { show('off', false); render(s); });
+    }).catch(function () { show('off', true); fitAll(); })
+      .then(function () { clearTimeout(late); if (again) setTimeout(poll, 500); });
+  }
+  $('pw').addEventListener('submit', function (e) {
+    e.preventDefault();
+    pw = $('pwIn').value;
+    if (!pw) return;
+    try { sessionStorage.setItem(KEY, pw); } catch (x) {}
+    $('pwIn').blur(); show('pw', false); poll();
+  });
+
+  function tick() { set('clock', new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); }
+  setInterval(tick, 1000); tick();
+  addEventListener('resize', fitAll);
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -316,11 +316,11 @@ public static class Dialogs
         var net = NetAccess.Shared;
         var p = new StackPanel();
         TextBlock Wrapped(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 4, 0, 0) };
-        p.Children.Add(Wrapped("A web page that shows the live slide and runs the service: next, previous, clear, looks, macros and stage messages."));
+        p.Children.Add(Wrapped("A web page that shows the live slide and runs the service: next, previous, clear, looks, macros and stage messages. Add /stage to the address for a page that only shows the words, for musicians and speakers."));
         var on = Check("Turn on the remote", c.HttpEnabled);
         var others = Check("Let phones and other computers connect", net.AllowOthers);
         p.Children.Add(on); p.Children.Add(others);
-        var password = Add(p, "Password, needed from phones and other computers", new PasswordBox { Password = net.Password() });
+        var password = Add(p, "Password, needed from phones and other computers, for both pages", new PasswordBox { Password = net.Password() });
         var hosts = Add(p, "Only these addresses, such as 192.168.1.20 (blank is any on your network)", new TextBox { Text = string.Join(", ", net.AllowedHosts) });
         var port = Add(p, "Port", new TextBox { Text = c.HttpPort.ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
         var where = Add(p, "Open this in a web browser", new TextBox { IsReadOnly = true, AcceptsReturn = true });
