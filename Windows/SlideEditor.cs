@@ -277,7 +277,7 @@ public class SlideEditor : FieldPanel
 
     protected override void Sync()
     {
-        var kinds = string.Join(",", Canvas.Selected.Select(e => e.Kind)) + Texts.Any() + (First is { Kind: "text", Box.IsSafe: true }) + Moves?.Start + (Moves?.Unit == "all") + (Moves?.Motion == "none");
+        var kinds = string.Join(",", Canvas.Selected.Select(e => e.Kind)) + Texts.Any() + (First is { Kind: "text", Box.IsSafe: true }) + AnimationKey(Moves);
         if (kinds != built) { built = kinds; BuildPanel(); }
         ShowNow();
         BuildObjects();
@@ -332,51 +332,8 @@ public class SlideEditor : FieldPanel
 
     void AnimationPanel()
     {
-        Head("How the words arrive");
-        string[] titles = ["The theme's way", "Just appear", .. TextAnimation.Presets.Select(p => p.Title), "My own"];
-        int Now()
-        {
-            var e = Texts.FirstOrDefault();
-            if (e?.Build?.Case == "theme" || e is { Build: null, Style: null }) return 0;
-            if (Moves is not { } m) return 1;
-            int i = Array.FindIndex(TextAnimation.Presets, p => Json.Write(p.Look) == Json.Write(m));
-            return i < 0 ? titles.Length - 1 : i + 2;
-        }
-        var pick = Choice(titles, Now, i => { if (i < titles.Length - 1) Animate(i switch { 0 => TextAnimation.Theme, 1 => TextAnimation.Off, _ => TextAnimation.Presets[i - 2].Look.Own }); }, "Ready-made ways. Pick one, then change anything below.");
-        pick.Width = 178; pick.Margin = new(0, 0, 4, 0);
-        Row("", pick, Ui.Button("Preview", () => { Flush(); Canvas.Play(); }, "Plays it here, not on the screens"));
-        if (Moves != null)
-        {
-            TextAnimation M() => Moves ?? new();
-            void Set(Action<TextAnimation> a, bool show = true) { var m = Json.Copy(M()); a(m); Animate(m.Own, show); }
-            ComboBox Pick((string Id, string Title)[] of, Func<TextAnimation, string> get, Action<TextAnimation, string> set, string tip)
-            {
-                var c = Choice(of.Select(x => x.Title), () => Array.FindIndex(of, x => x.Id == get(M())), i => Set(m => set(m, of[i].Id)), tip);
-                c.Width = 150;
-                return c;
-            }
-            TextBox Secs(Func<TextAnimation, double> get, Action<TextAnimation, double> set, double min, double max, string tip)
-            {
-                var t = Field(() => Math.Round(get(M()), 3).ToString(CultureInfo.CurrentCulture), s => { if (double.TryParse(s, NumberStyles.Float, CultureInfo.CurrentCulture, out var v) && double.IsFinite(v)) Set(m => set(m, Math.Clamp(v, min, max))); }, 0, tip);
-                t.Width = 62;
-                return t;
-            }
-            var said = Ui.Text("seconds", 12, Ui.Muted);
-            Row("When", Pick(TextAnimation.Starts, m => m.Start, (m, v) => m.Start = v, "With the slide, or a piece each time Next is pressed before the slide moves on"));
-            Row("Pieces", Pick(TextAnimation.Units, m => m.Unit, (m, v) => m.Unit = v, "What comes in at a time"));
-            Row("Effect", Pick(TextAnimation.Effects, m => m.Effect, (m, v) => m.Effect = v, "How each piece comes in"));
-            if (M().Unit != "all" && M().Start == "withSlide") Row("Order", Pick(TextAnimation.Orders, m => m.Order, (m, v) => m.Order = v, "Which piece comes first"));
-            Row("Takes", Secs(m => m.Duration, (m, v) => m.Duration = v, 0.01, 3, "Seconds each piece takes"), said);
-            if (M().Start == "withSlide")
-            {
-                if (M().Unit != "all") Row("Between", Secs(m => m.Stagger, (m, v) => m.Stagger = v, 0, 1, "Seconds between one piece and the next"));
-                Row("Wait first", Secs(m => m.Delay, (m, v) => m.Delay = v, 0, 5, "Seconds before the first piece"));
-            }
-            Row("Then", Pick(TextAnimation.Motions, m => m.Motion, (m, v) => m.Motion = v, "How the words keep moving once they are in"));
-            if (M().Motion != "none")
-                Row("", Ui.Text("Strength ", 12, Ui.Muted), Secs(m => m.MotionStrength, (m, v) => m.MotionStrength = v, 0, 2, "0.5 is subtle, 1.8 is dramatic"), Ui.Text("Speed ", 12, Ui.Muted), Secs(m => m.MotionSpeed, (m, v) => m.MotionSpeed = v, 0.25, 3, "1 is normal"));
-            Row("", Check("Leave the same way", () => M().BuildOut, v => Set(m => m.BuildOut = v, false), "The same, backwards, as the next slide comes in"));
-        }
+        Animation(() => Moves, (a, show) => Animate(a?.Own ?? TextAnimation.Off, show), () => { Flush(); Canvas.Play(); },
+            () => Texts.FirstOrDefault() is { Build.Case: "theme" } or { Build: null, Style: null }, () => Animate(TextAnimation.Theme));
         Row("", Ui.Button("Use on every slide", EverySlide, "All the words in this presentation arrive this way"),
             Ui.Button("Make it the theme's look", ThemeLook, "The font, color, effects and animation, for everything that uses this theme"));
     }

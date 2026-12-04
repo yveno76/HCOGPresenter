@@ -497,6 +497,14 @@ public class ScreenView : Grid
             if (s.Elements.Count == 0) s = null; else s.Elements[0].Id = s.Id;          // the same words each time
             theme = Lib.Theme(p.StreamThemeID) ?? Lib.Theme(look.ThemeID) ?? Lib.Theme(Defaults.LowerThird) ?? theme;
         }
+        if (s != null && Lib.Show.LowerThirds.FirstOrDefault(l => l.Id == look?.LowerThirdID) is { } bar)
+        {
+            // It comes in and goes out in its own way.
+            var words = s.PlainText;
+            var play = new Playback { Start = at };
+            host.Set((s.Id, bar.Id), Json.Write(bar) + words + at.Ticks, () => new CanvasView(dc => bar.Draw(dc, words, play), Tokens.Ticks(words), play), new("cut", 0), false);
+            return;
+        }
         // The same slide shown again plays its animation again.
         bool moves = s != null && s.Elements.Any(e => e.Kind == "text" && TextAnimation.For(e, theme!.Text) != null), scrolls = s != null && s.Elements.Any(e => Scrolls(e, theme!));
         host.Set(s == null ? null : (s.Id, theme!.Id), s == null ? "" : Json.Write(s.Elements) + Json.Write(theme) + s.Background?.HexString + background + (moves ? at.Ticks : 0),

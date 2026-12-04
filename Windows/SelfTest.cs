@@ -105,6 +105,7 @@ public static class SelfTest
         }
         await Editor(folder, w, holy.Id);
         await Effects(folder, w, holy.Id);
+        await LowerThirds(folder);
         await Macros(folder);
         await Stage(folder);
         await Timers(folder);
@@ -450,6 +451,83 @@ public static class SelfTest
         Sheet("effects.png", (dc, i, r) => Draw.Words(dc, looks[i].Item1, looks[i].Item2, r));
         string[] shown = ["Words rise", "Letters pop", "Focus in", "Wipe on", "Lines slide in", "Zoom and focus"];
         Sheet("animations.png", (dc, i, r) => Draw.Words(dc, "Morning light on the hill\nEvening rest", Look(s => { s.Size = 72; s.Shadow = true; }), r, null, TextAnimation.Presets.First(p => p.Title == shown[i]).Look, new() { Start = at, Frozen = at.AddSeconds(0.4) }));
+    }
+
+    static async Task LowerThirds(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        const string words = "Morning light\nEvening rest in the valley";
+        var d = LowerThird.Starters()[0];
+        d.Accent = null; d.TextBuild = null;
+        var saved = Json.Copy(d);
+        Check("lower thirds: no accent stays that way, a missing one is the usual one", saved is { Accent: null, TextBuild: null } && Json.Read<LowerThird>("""{"name":"From a Mac"}""") is { Accent: not null, TextBuild.Effect: "rise", Line1.Size: 54 });
+        Check("lower thirds: the first line and the rest", d.Lines("A\n\nB\nC") == ("A", "B\nC") && LowerThird.Starters()[1].Lines("A\nB") == ("A\nB", ""));
+        var bar = d.BarFor(words);
+        Check("lower thirds: the bar fits the words", bar.X == 96 && bar.Bottom == 990 && bar.Width > 400 && bar.Width < 900 && d.BarFor(words + " with a great deal more to say than would ever go on one line of it").Width == 1180);
+        d.Position = "right";
+        Check("lower thirds: from the right", Math.Abs(d.BarFor(words).Right - (1920 - 96)) < 0.01);
+
+        var at = new DateTime(2026, 1, 1);
+        foreach (var s in LowerThird.Starters())
+        {
+            double Seen(double t, double? gone = null)
+            {
+                var p = new Playback { Start = at, Frozen = at.AddSeconds(t), End = gone is { } g ? at.AddSeconds(g) : null };
+                return Light(dc => { dc.DrawRectangle(System.Windows.Media.Brushes.White, null, new(0, 0, 1920, 1080)); s.Draw(dc, words, p); })[0];
+            }
+            double empty = 480 * 270, there = empty - Seen(9);
+            Check($"lower thirds: {s.Name} comes in and goes out", empty - Seen(0) < there * 0.02 && empty - Seen(0.25) > there * 0.1 && there > 1000 && empty - Seen(12, 11) < 1);
+        }
+
+        // The editor
+        var w = LowerThirdEditor.Window(null);
+        w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = w.Top = -20000; w.ShowActivated = false;
+        w.Show();
+        var e = (LowerThirdEditor)w.Content;
+        e.New(LowerThird.Starters()[0]);
+        async Task Settle() { await Task.Delay(300); w.UpdateLayout(); }
+        await Settle();
+        LowerThird D() => lib.Show.LowerThirds.First(l => l.Id == e.Chosen);
+        var r = e.Canvas.Slide.Elements[0].Box;
+        var mid = new Point(r.X + r.W / 2, r.Y + r.H / 2);
+        e.Canvas.Snap = false;
+        e.Canvas.Press(mid); e.Canvas.Drag(mid + new Vector(104, -110), false); e.Canvas.Release();
+        Check("lower thirds: dragging moves the bar", D() is { Margin: 200, Bottom: 200, GrowsWithText: true, Height: 180 });
+        lib.Undo(); await Settle();
+        Check("lower thirds: undo puts it back", D() is { Margin: 96, Bottom: 90 });
+        Save((FrameworkElement)w.Content, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "lower-thirds.png"));
+
+        // On the stream
+        var look = lib.CurrentLook;
+        var kept = Json.Write(look.Screens);
+        var stream = lib.Show.Screens.First(s => s.Role != "stage" && look.For(s.Id).ThemeID != null).Id;
+        e.Use(stream, true);
+        Check("lower thirds: a look's screen takes one", lib.CurrentLook.For(stream) is { LowerThirdID: { } used, ThemeID: not null } && used == e.Chosen);
+        var view = new ScreenView(stream);
+        var shown = new Window { Content = view, Width = 660, Height = 400, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        shown.Show();
+        double[] On()
+        {
+            view.UpdateLayout();
+            return Light(dc => dc.DrawRectangle(new System.Windows.Media.VisualBrush(view), null, new(0, 0, 1920, 1080)), 3, true);
+        }
+        var song = lib.Presentations.First(p => p.Name.StartsWith("Amazing"));
+        live.Trigger(new(song.Id, 0));
+        await Task.Delay(2000);
+        var lit = On();
+        Save(view, (int)view.ActualWidth, (int)view.ActualHeight, Path.Combine(folder, "lower-third-stream.png"));
+        Check($"lower thirds: the words show in the bar ({lit[0]:0} {lit[1]:0} {lit[2]:0})", lit[2] > 100 && lit[0] < 1 && lit[1] < 1);
+        live.Trigger(new(song.Id, 1));
+        await Task.Delay(1800);
+        live.Perform(SwiftEnum.Of("clear", "slide"));
+        await Task.Delay(1200);
+        Check("lower thirds: it leaves with the words", On().Sum() < 1);
+        shown.Close();
+        e.Delete();
+        Check("lower thirds: deleting one takes it off its looks", lib.Show.LowerThirds.Count == 0 && lib.CurrentLook.For(stream) is { LowerThirdID: null, ThemeID: not null });
+        lib.EditShow(_ => lib.CurrentLook.Screens = Json.Read<Dictionary<Guid, ScreenLook>>(kept));
+        live.Perform("clearAll");
+        w.Close();
     }
 
     // Files like ProPresenter's, written here with made-up words

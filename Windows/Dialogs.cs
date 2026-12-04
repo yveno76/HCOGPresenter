@@ -277,14 +277,18 @@ public static class Dialogs
             var theme = new ComboBox { Margin = new(0, 8, 0, 0), ToolTip = "Draw the words in this theme on this screen, as a lower third does" };
             theme.Items.Add("Each presentation's theme");
             foreach (var t in Lib.Show.Themes) theme.Items.Add(t.Name);
-            theme.SelectedIndex = Lib.Show.Themes.FindIndex(t => t.Id == mine.ThemeID) + 1;
+            var bars = Lib.Show.LowerThirds.ToList();
+            foreach (var l in bars) theme.Items.Add("Lower third: " + l.Name);
+            int bar = bars.FindIndex(l => l.Id == mine.LowerThirdID), themes = Lib.Show.Themes.Count;
+            theme.SelectedIndex = bar >= 0 ? themes + 1 + bar : Lib.Show.Themes.FindIndex(t => t.Id == mine.ThemeID) + 1;
             row.Children.Add(theme);
             body.Children.Add(row);
             apply.Add(() =>
             {
                 // Layers this version doesn't know stay as they were.
                 mine.Layers = [.. boxes.Where(b => b.Box.IsChecked == true).Select(b => b.l), .. mine.Layers.Except(ScreenLook.AllLayers)];
-                mine.ThemeID = theme.SelectedIndex <= 0 ? null : Lib.Show.Themes[theme.SelectedIndex - 1].Id;
+                mine.LowerThirdID = bars.ElementAtOrDefault(theme.SelectedIndex - themes - 1)?.Id;
+                if (mine.LowerThirdID == null) mine.ThemeID = theme.SelectedIndex <= 0 ? null : Lib.Show.Themes[theme.SelectedIndex - 1].Id;
                 look.Screens[s.Id] = mine;
             });
         }

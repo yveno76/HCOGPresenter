@@ -632,6 +632,18 @@ public class MainWindow : Window
         musicWindow.Activate();
     }
 
+    Window? lowerThirdWindow;
+    void EditLowerThirds()
+    {
+        if (lowerThirdWindow == null)
+        {
+            lowerThirdWindow = LowerThirdEditor.Window(this);
+            lowerThirdWindow.Closed += (_, _) => lowerThirdWindow = null;
+            lowerThirdWindow.Show();
+        }
+        lowerThirdWindow.Activate();
+    }
+
     Window? timerWindow;
     void EditTimers()
     {
@@ -752,6 +764,7 @@ public class MainWindow : Window
             overlays.Children.Add(b);
         }
         part.Children.Add(overlays);
+        if (editing) { var edit = Ui.Button("Edit lower thirds…", EditLowerThirds, "Bars that show the words over a stream"); edit.HorizontalAlignment = HorizontalAlignment.Left; part.Children.Add(edit); }
 
         Head("Stage message", "stage");
         var stageKey = (Guid.Empty, "stage");

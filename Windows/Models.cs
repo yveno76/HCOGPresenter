@@ -530,4 +530,5 @@ public class ShowConfig : Rec
     public Transition MediaTransition { get; set; } = new("dissolve", 0.6);
     public Dictionary<string, Guid>? TypeThemes { get; set; }
     public List<ServiceTime> ServiceTimes { get; set; } = [];
+    public List<LowerThird> LowerThirds { get; set; } = [];
 }

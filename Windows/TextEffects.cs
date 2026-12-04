@@ -196,6 +196,8 @@ public class Playback
     public bool Moving;
     public double Leaving;
     readonly Dictionary<Guid, (string Text, Lettering Set)> made = [];
+    /// For words inside something that moves on its own.
+    public Playback? Inside;
     EventHandler? frame;
 
     public Lettering Made(Guid id, string text, Func<Lettering> make)
