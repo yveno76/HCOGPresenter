@@ -105,6 +105,7 @@ public static class SelfTest
         }
         await Editor(folder, w, holy.Id);
         await Macros(folder);
+        await Stage(folder);
         await Remote(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -369,6 +370,69 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task Stage(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var w = StageEditor.Window(null);
+        w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = w.Top = -20000; w.ShowActivated = false;
+        w.Show(); w.UpdateLayout();
+        var e = (StageEditor)w.Content;
+        StageLayout L() => lib.Show.StageLayouts.First(l => l.Id == e.Chosen);
+        live.Perform("clearAll");
+        await Task.Delay(200);
+        var band = e.Chosen;
+        Save(e, (int)e.ActualWidth, (int)e.ActualHeight, Path.Combine(folder, "stage-band.png"));
+        int had = lib.Show.StageLayouts.Count;
+        e.New();
+        Check("stage layouts: a new one", lib.Show.StageLayouts.Count == had + 1 && L().Items.Count == 0);
+        e.Add("currentText"); e.Add("timer");
+        Check("stage layouts: items are added, a timer with a timer", L().Items.Count == 2 && L().Items[1].TimerID == lib.Show.Timers[0].Id && e.Canvas.Picked.Contains(L().Items[1].Id));
+        var from = L().Items[1].Box.Rect;
+        e.Canvas.Snap = false;
+        var mid = new Point(from.X + from.Width / 2, from.Y + from.Height / 2);
+        e.Canvas.Press(mid, false); e.Canvas.Drag(mid + new Vector(300, -200)); e.Canvas.Release();
+        var to = L().Items[1].Box.Rect;
+        Check("stage layouts: dragging moves the item and saves it", Math.Abs(to.X - from.X - 300) < 2 && Math.Abs(to.Y - from.Y + 200) < 2 && L().Items[0].Box.Rect.X == 510);
+        mid += new Vector(300, -200); e.Canvas.Press(mid); e.Canvas.Release();
+        Check("stage layouts: clicking a selected item doesn't start typing", !e.Canvas.Busy);
+        lib.Undo();
+        Check("stage layouts: undo puts it back", L().Items[1].Box.Rect == from && e.Canvas.Slide.Elements[1].Box.Rect == from);
+        lib.Redo();
+        e.Duplicate();
+        Check("stage layouts: a copy has its own id", L().Items.Count == 3 && L().Items.Select(i => i.Id).Distinct().Count() == 3);
+        e.Delete();
+        Check("stage layouts: delete takes only what is selected", L().Items.Count == 2);
+
+        var screen = lib.Show.Screens.First(s => s.Role == "stage"); var look = lib.CurrentLook;
+        byte[] Shown()
+        {
+            var v = new DrawingVisual();
+            using (var dc = v.RenderOpen()) StageDraw.Layout(dc, screen.Id);
+            var bmp = new RenderTargetBitmap(1920, 1080, 96, 96, PixelFormats.Pbgra32); bmp.Render(v);
+            var px = new byte[4]; bmp.CopyPixels(new Int32Rect(5, 1075, 1, 1), px, 4, 0);
+            return px;
+        }
+        lib.EditShow(_ => L().Background = new(0, 0, 1));
+        var (usual, here) = (screen.StageLayoutID, look.For(screen.Id).StageLayoutID);
+        lib.EditShow(_ => Dialogs.SetStageLayouts(look, screen, band, e.Chosen));
+        Check("stage layouts: a look's own layout wins over the screen's usual one", Shown()[0] == 255);
+        lib.EditShow(_ => Dialogs.SetStageLayouts(look, screen, band, null));
+        Check("stage layouts: without one the usual layout shows", Shown()[0] != 255);
+        lib.EditShow(_ => Dialogs.SetStageLayouts(look, screen, usual, here));
+
+        foreach (var k in new[] { "clock", "stageMessage", "nextSlide", "groupName", "nextGroup", "playlistItem", "videoCountdown", "notes", "currentSlide", "nextText" }) e.Add(k);
+        e.Canvas.Pick(L().Items.Select(i => i.Id));
+        lib.EditShow(_ => L().Items.Add(new() { Kind = "playback" }));
+        Check("stage layouts: the Mac's own items are kept and named", StageEditor.Title("playback").Contains("Mac only") && L().Items[^1].Kind == "playback");
+        e.Canvas.Pick([L().Items[1].Id]);
+        await Task.Delay(200); w.UpdateLayout();
+        Save(e, (int)e.ActualWidth, (int)e.ActualHeight, Path.Combine(folder, "stage.png"));
+        while (lib.Show.StageLayouts.Count > 1) e.DeleteLayout();
+        e.DeleteLayout();
+        Check("stage layouts: the last one can't be deleted", lib.Show.StageLayouts.Count == 1 && e.Chosen == band);
+        w.Close();
     }
 
     static async Task Macros(string folder)

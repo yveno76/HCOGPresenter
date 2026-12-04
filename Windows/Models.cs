@@ -365,6 +365,8 @@ public class StageItem : Rec
     public bool? Uppercase { get; set; }
     public RGBA? Fill { get; set; }
     public double? CornerRadius { get; set; }
+    public RGBA? BorderColor { get; set; }
+    public double? BorderWidth { get; set; }
     public double? Padding { get; set; }
     public bool? ShowLabel { get; set; }
     public RGBA? LabelColor { get; set; }

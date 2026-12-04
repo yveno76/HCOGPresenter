@@ -534,6 +534,18 @@ public class MainWindow : Window
         macroWindow.Activate();
     }
 
+    Window? stageWindow;
+    void EditStage()
+    {
+        if (stageWindow == null)
+        {
+            stageWindow = StageEditor.Window(this);
+            stageWindow.Closed += (_, _) => stageWindow = null;
+            stageWindow.Show();
+        }
+        stageWindow.Activate();
+    }
+
     void BuildTools()
     {
         tools.Children.Clear();
@@ -601,6 +613,7 @@ public class MainWindow : Window
         var text = new TextBox { Text = Now.StageMessage ?? "", Margin = new(0, 0, 0, 6) };
         tools.Children.Add(text);
         tools.Children.Add(Ui.Row(Ui.Button("Show", () => Now.Perform(SwiftEnum.Of("stageMessage", text.Text))), Ui.Button("Hide", () => Now.Perform("hideStageMessage"))));
+        if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); tools.Children.Add(edit); }
     }
 
     // Keeping up with what is live

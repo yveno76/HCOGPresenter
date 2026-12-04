@@ -13,6 +13,7 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 - Windows: import presentations and playlists saved from ProPresenter 7, and presentations from ProPresenter 6.
 - Windows: the web remote, off in a new library. Other devices need a password and the operator's permission.
 - Windows: a macro editor, and steps that run when a slide goes live. Macros that keep starting each other are stopped.
+- Windows: a stage layout editor, and a choice of layout for each stage screen and look.
 
 ## 0.2.0 - 2026-12-01
 

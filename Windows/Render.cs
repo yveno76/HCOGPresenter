@@ -418,12 +418,19 @@ public static class StageDraw
         foreach (var i in layout.Items) Item(dc, i);
     }
 
-    static void Item(DrawingContext dc, StageItem i)
+    /// Clocks, timers and messages sit in the middle of their box unless they say otherwise.
+    public static bool Centred(string kind) => kind is "clock" or "timer" or "stageMessage" or "videoCountdown";
+
+    /// `sample` fills in for what isn't live, so a layout can be arranged with nothing on the screens.
+    public static void Item(DrawingContext dc, StageItem i, bool sample = false)
     {
         var lib = Store.Shared; var live = Live.Shared;
+        Live.Cue? cue = live.Slide, nextCue = cue == null ? null : live.NextCue;
+        if (sample && cue == null && lib.Presentations.FirstOrDefault(p => p.Kind == "song" && p.Ordered().Count > 1) is { } song) (cue, nextCue) = (new(song.Id, 0), new(song.Id, song.Ordered().Count - 1));
         var r = i.Box.Rect;
         if (i.Fill != null) dc.DrawRoundedRectangle(i.Fill.Brush, null, r, i.CornerRadius ?? 0, i.CornerRadius ?? 0);
-        bool centred = i.Kind is "clock" or "timer" or "stageMessage" or "videoCountdown";
+        if (i.BorderColor != null && i.Kind is not ("currentSlide" or "nextSlide")) dc.DrawRoundedRectangle(null, new Pen(i.BorderColor.Brush, i.BorderWidth ?? 2), r, i.CornerRadius ?? 0, i.CornerRadius ?? 0);
+        bool centred = Centred(i.Kind);
         double pad = Math.Min(i.Padding ?? 8, Math.Min(r.Width, r.Height) / 2);
         var inner = Rect.Inflate(r, -pad, -pad);
         void Text(string s, RGBA? color = null, double scale = 1, Rect? at = null) => Draw.Words(dc, s, new()
@@ -438,26 +445,28 @@ public static class StageDraw
             dc.PushTransform(new MatrixTransform(k, 0, 0, k, r.X + (r.Width - Draw.W * k) / 2, r.Y + (r.Height - Draw.H * k) / 2));
             dc.PushClip(new RectangleGeometry(new(0, 0, Draw.W, Draw.H)));
             Draw.Slide(dc, ps.Slide, lib.ThemeFor(p), true, true);
-            dc.Pop(); dc.Pop();
+            dc.Pop();
+            if (i.BorderColor != null) dc.DrawRectangle(null, new Pen(i.BorderColor.Brush, (i.BorderWidth ?? 1) / k), new(0, 0, Draw.W, Draw.H));
+            dc.Pop();
         }
-        var cur = live.CurrentSlide;
-        var next = live.Slide == null ? null : live.PlaySlide(live.NextCue);
+        var cur = live.PlaySlide(cue);
+        var next = live.PlaySlide(nextCue);
         switch (i.Kind)
         {
-            case "currentSlide": Picture(live.Slide); break;
-            case "nextSlide": Picture(live.Slide == null ? null : live.NextCue); break;
+            case "currentSlide": Picture(cue); break;
+            case "nextSlide": Picture(nextCue); break;
             case "currentText": Text(cur?.Slide.PlainText ?? ""); break;
             case "nextText": Text(next?.Slide.PlainText ?? ""); break;
-            case "notes": Text(cur?.Slide.Notes ?? ""); break;
+            case "notes": Text(cur?.Slide.Notes is { Length: > 0 } notes ? notes : sample ? "Notes for this slide" : ""); break;
             case "clock": Text(Clock(live.Now, i.ClockFormat)); break;
             case "groupName": Text((i.Prefix ?? "") + cur?.Group.Name); break;
             case "nextGroup": if (next != null && next.Group.Id != cur?.Group.Id) Text((i.Prefix ?? "Next: ") + next.Group.Name); break;
-            case "playlistItem": Text((i.Prefix ?? "") + lib.Presentation(live.Slide?.PresentationID)?.Name); break;
-            case "videoCountdown": if (live.VideoRemaining is { } v) Text(Live.Format(v)); break;
+            case "playlistItem": Text((i.Prefix ?? "") + lib.Presentation(cue?.PresentationID)?.Name); break;
+            case "videoCountdown": if ((live.VideoRemaining ?? (sample ? 90 : null)) is { } v) Text(Live.Format(v)); break;
             case "stageMessage":
-                if (live.StageMessage == null) break;
-                if (i.Fill == null) dc.DrawRoundedRectangle(null, new Pen(i.Color.Brush, 4), r, 16, 16);
-                Text(live.StageMessage);
+                if ((live.StageMessage ?? (sample ? "A message for the stage" : null)) is not { } message) break;
+                if (i.Fill == null && i.BorderColor == null) dc.DrawRoundedRectangle(null, new Pen(i.Color.Brush, i.BorderWidth ?? 4), r, i.CornerRadius ?? 16, i.CornerRadius ?? 16);
+                Text(message);
                 break;
             case "timer":
                 if (lib.Show.Timers.FirstOrDefault(t => t.Id == i.TimerID) is not { } def) break;

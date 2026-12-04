@@ -180,6 +180,8 @@ public class SlideCanvas : Canvas
     /// Before a press changes what is selected; after the slide changed; after the selection did.
     public event Action? Pressing, Changed, PickedChanged;
     public Func<ContextMenu?>? Menu;
+    /// Draws something other than a slide, with the objects as its parts.
+    public Action<DrawingContext>? Paint;
 
     Mode mode;
     Point from;
@@ -225,7 +227,7 @@ public class SlideCanvas : Canvas
 
     // Where things are
 
-    double Scale => Math.Max(0.01, Math.Min((ActualWidth - Pad * 2) / Draw.W, (ActualHeight - Pad * 2) / Draw.H));
+    public double Scale => Math.Max(0.01, Math.Min((ActualWidth - Pad * 2) / Draw.W, (ActualHeight - Pad * 2) / Draw.H));
     Point Origin => new((ActualWidth - Draw.W * Scale) / 2, (ActualHeight - Draw.H * Scale) / 2);
     Point OnSlide(Point p) => new((p.X - Origin.X) / Scale, (p.Y - Origin.Y) / Scale);
 
@@ -457,7 +459,7 @@ public class SlideCanvas : Canvas
         var all = new Rect(0, 0, Draw.W, Draw.H);
         dc.DrawRectangle(Brushes.Black, null, all);
         dc.PushClip(new RectangleGeometry(all));
-        Draw.Slide(dc, behindWords ?? Slide, Theme, true, true);
+        if (Paint != null) Paint(dc); else Draw.Slide(dc, behindWords ?? Slide, Theme, true, true);
         dc.Pop();
 
         Pen Pen(Brush b, double w, bool dashed = false) => new(b, w / s) { DashStyle = dashed ? new([4, 3], 0) : DashStyles.Solid };

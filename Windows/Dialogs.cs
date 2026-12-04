@@ -170,6 +170,23 @@ public static class Dialogs
             Lib.Edit(p, () => LyricParser.Merge(p, words.Text, per.SelectedIndex));
     }
 
+    static ComboBox StageChoice(Guid? now, string none) => new()
+    {
+        ItemsSource = Lib.Show.StageLayouts.Select(l => l.Name).Prepend(none).ToList(), SelectedIndex = Lib.Show.StageLayouts.FindIndex(l => l.Id == now) + 1,
+    };
+    static Guid? Chosen(ComboBox b) => b.SelectedIndex <= 0 ? null : Lib.Show.StageLayouts[b.SelectedIndex - 1].Id;
+
+    /// `here` is for this look only; without one the screen shows its usual layout.
+    public static void SetStageLayouts(Look look, ScreenConfig s, Guid? usual, Guid? here)
+    {
+        var mine = look.For(s.Id);
+        if (s.StageLayoutID == usual && mine.StageLayoutID == here) return;
+        s.StageLayoutID = usual;
+        mine.StageLayoutID = here;
+        look.Screens[s.Id] = mine;
+        Live.Shared.StageLayouts.Remove(s.Id);                          // one put up during the service would hide the choice
+    }
+
     /// Each screen's display, and what it shows in the current look.
     public static void Screens(Window owner)
     {
@@ -188,7 +205,14 @@ public static class Dialogs
             var pick = Add(body, s.Name + (s.Role == "stage" ? "  (stage display)" : ""), new ComboBox { ItemsSource = outs.Select(o => o.Title).ToList(), SelectedIndex = outs.FindIndex(o => o.Value.ToString() == s.Output.ToString()) });
             chosen.Add((s, () => outs[pick.SelectedIndex].Value is { Case: "display" } v ? v.Str() : null));
             apply.Add(() => s.Output = outs[pick.SelectedIndex].Value);
-            if (s.Role == "stage") continue;
+            if (s.Role == "stage")
+            {
+                var (usual, here) = (StageChoice(s.StageLayoutID, "The first layout"), StageChoice(look.For(s.Id).StageLayoutID, "Its usual layout"));
+                Add(body, "Usual layout", usual);
+                Add(body, $"Layout in the \"{look.Name}\" look", here);
+                apply.Add(() => SetStageLayouts(look, s, Chosen(usual), Chosen(here)));
+                continue;
+            }
 
             var mine = look.For(s.Id);
             var row = new WrapPanel();
