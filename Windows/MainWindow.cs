@@ -223,7 +223,15 @@ public class MainWindow : Window
         if (Lib.Playlist(playlistID) == null) playlistID = Lib.CurrentPlaylist?.Id;
         if (editor != null && (!editing || !editor.Refresh())) CloseEditor();
         ApplyShowMode();
-        BuildToolbar(); BuildLeft(); if (editor == null) BuildSlides(); BuildStrip(); BuildTools(); BuildBin();
+        BuildToolbar(); BuildLeft(); if (editor == null) BuildSlides(); BuildStrip();
+        // Whoever is typing a message goes on typing: without the box, a space would be Next.
+        var typing = Keyboard.FocusedElement as TextBox;
+        BuildTools(); BuildBin();
+        if (typing?.Tag is { } key)
+        {
+            tools.UpdateLayout();
+            if (tools.Children.OfType<Panel>().SelectMany(p => p.Children.OfType<TextBox>()).FirstOrDefault(t => key.Equals(t.Tag)) is { } again) { again.Focus(); again.Select(typing.SelectionStart, typing.SelectionLength); }
+        }
         var main = Lib.Show.Screens.FirstOrDefault(s => s.Role == "audience" && s.Enabled);
         if (main?.Id != programScreen || programHost.Child == null)
         {
@@ -624,6 +632,27 @@ public class MainWindow : Window
         musicWindow.Activate();
     }
 
+    Window? messageWindow;
+    void EditMessages()
+    {
+        if (messageWindow == null)
+        {
+            messageWindow = MessageEditor.Window(this);
+            messageWindow.Closed += (_, _) => messageWindow = null;
+            messageWindow.Show();
+        }
+        messageWindow.Activate();
+    }
+
+    /// What the operator has typed into the messages, kept when the panel is built again.
+    readonly Dictionary<(Guid, string), string> typed = [];
+    TextBox Typed((Guid, string) key, string start, string tip)
+    {
+        var t = new TextBox { Text = typed.GetValueOrDefault(key, start), ToolTip = tip, Margin = new(0, 2, 0, 4), Tag = key };
+        t.TextChanged += (_, _) => { if (t.Text == start) typed.Remove(key); else typed[key] = t.Text; };
+        return t;
+    }
+
     Window? stageWindow;
     void EditStage()
     {
@@ -686,7 +715,7 @@ public class MainWindow : Window
         foreach (var m in Lib.Show.Messages)
         {
             part.Children.Add(Ui.Text(m.Name, 12, Ui.Muted));
-            var boxes = m.Fields().Select(f => (f.Name, Box: new TextBox { Text = f.Start, ToolTip = f.Name, Margin = new(0, 2, 0, 4) })).ToList();
+            var boxes = m.Fields().Select(f => (f.Name, Box: Typed((m.Id, f.Name), f.Start, f.Name))).ToList();
             foreach (var (_, box) in boxes) part.Children.Add(box);
             var show = Ui.Button("Show", () => Now.Perform(new SwiftEnum("showMessage", new()
             {
@@ -697,6 +726,8 @@ public class MainWindow : Window
             row.Margin = new(0, 0, 0, 10);
             part.Children.Add(row);
         }
+
+        if (editing) { var edit = Ui.Button("Edit messages…", EditMessages); edit.HorizontalAlignment = HorizontalAlignment.Left; part.Children.Add(edit); }
 
         Head("Overlays", "overlays");
         var overlays = new WrapPanel();
@@ -709,9 +740,10 @@ public class MainWindow : Window
         part.Children.Add(overlays);
 
         Head("Stage message", "stage");
-        var text = new TextBox { Text = Now.StageMessage ?? "", Margin = new(0, 0, 0, 6) };
+        var stageKey = (Guid.Empty, "stage");
+        var text = Typed(stageKey, Now.StageMessage ?? "", "Words for the stage display");
         part.Children.Add(text);
-        part.Children.Add(Ui.Row(Ui.Button("Show", () => Now.Perform(SwiftEnum.Of("stageMessage", text.Text))), Ui.Button("Hide", () => Now.Perform("hideStageMessage"))));
+        part.Children.Add(Ui.Row(Ui.Button("Show", () => { typed.Remove(stageKey); Now.Perform(SwiftEnum.Of("stageMessage", text.Text)); }), Ui.Button("Hide", () => { typed.Remove(stageKey); Now.Perform("hideStageMessage"); })));
         if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); part.Children.Add(edit); }
 
         if (!editing) return;

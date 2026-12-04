@@ -83,12 +83,13 @@ public static class Steps
         steps.Count == 0 ? null : string.Join(Environment.NewLine, steps.Take(12).Select((a, i) => $"{i + 1}.  {Say(a)}").Concat(steps.Count > 12 ? [$"and {steps.Count - 12} more"] : []));
 
     /// Where a macro runs from.
-    public static List<string> Uses(Guid macro)
+    /// Where a macro runs from, or another kind of step with that id.
+    public static List<string> Uses(Guid id, string step = "macro")
     {
-        bool Runs(IEnumerable<SwiftEnum> steps) => steps.Any(a => a.Case == "macro" && a.Id() == macro);
+        bool Runs(IEnumerable<SwiftEnum> steps) => steps.Any(a => a.Case == step && a.Id() == id);
         return [
             .. Store.Shared.Presentations.SelectMany(p => p.Ordered().Where(s => Runs(s.Slide.Actions)).Select(s => $"{p.Name}, slide {s.Index + 1}")),
-            .. Show.Macros.Where(m => m.Id != macro && Runs(m.Actions)).Select(m => $"The {m.Name} macro"),
+            .. Show.Macros.Where(m => m.Id != id && Runs(m.Actions)).Select(m => $"The {m.Name} macro"),
             .. Show.Timers.SelectMany(t => t.Cues.Where(c => Runs(c.Actions)).Select(c => $"{t.Name} at {Live.Format(c.At)}"))];
     }
 

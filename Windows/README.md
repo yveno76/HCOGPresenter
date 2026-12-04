@@ -37,7 +37,7 @@ Video and music playback and real display outputs need checking by hand.
 - Following ProPresenter or the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
-- Editors for overlays and messages, and macro steps that send MIDI, OSC or other commands to other equipment
+- An overlay editor, and macro steps that send MIDI, OSC or other commands to other equipment
 - Chords, the band's playback and other screens on the stage display, text build animations, glow, gradient and line box effects, scrolling text and lower third designs
 - Videos inside a slide and video theme backgrounds (a placeholder shows instead)
 - The sound mixer and choice of sound output, finding missing media, moving the library, and the changes list

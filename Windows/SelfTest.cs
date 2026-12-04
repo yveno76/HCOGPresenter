@@ -106,6 +106,7 @@ public static class SelfTest
         await Editor(folder, w, holy.Id);
         await Macros(folder);
         await Stage(folder);
+        await Messages(folder, w);
         await Music(folder);
         await Customize(folder, w);
         await Remote(folder);
@@ -501,6 +502,71 @@ public static class SelfTest
         Check("show mode: a profile the Mac app wrote reads the same", Json.Read<ShowConfig>("{\"showProfile\":{\"states\":{\"timers\":\"locked\",\"new\":\"odd\"}}}").ShowProfile!.States["timers"] == "locked");
         lib.EditShow(s => s.ShowProfile = ShowMode.Everything());
         await Settle();
+    }
+
+    static async Task Messages(string folder, MainWindow main)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var w = MessageEditor.Window(null);
+        w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = w.Top = -20000; w.ShowActivated = false;
+        w.Show(); w.UpdateLayout();
+        var e = (MessageEditor)w.Content;
+        MessageDef M() => lib.Show.Messages.First(m => m.Id == e.Chosen);
+        live.Perform("clearAll");
+        await Task.Delay(200);
+        Save(w, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "messages.png"));
+        int had = lib.Show.Messages.Count;
+        e.New(); var id = e.Chosen!.Value;
+        e.Words!.Text = "Car ";
+        e.Words.Select(4, 0);
+        e.Insert("Plate");
+        Check("messages: a new one, with a blank put in", lib.Show.Messages.Count == had + 1 && M().Template == "Car {Plate}" && M().Fields() is [("Plate", "")]);
+        e.Words.Text = "Car {Plate} is blocking the drive";
+        e.Choose(lib.Show.Messages[0].Id); e.Choose(id);
+        Check("messages: words being typed are saved before another is chosen", M().Template.EndsWith("the drive"));
+        var mid = new Point(960, 1020);
+        e.Canvas.Snap = false;
+        e.Canvas.Press(mid); e.Canvas.Drag(mid + new Vector(0, -900)); e.Canvas.Release();
+        Check("messages: dragging moves it", Math.Abs(M().Box.Y - 60) < 2);
+        lib.Undo();
+        Check("messages: undo puts it back", M().Box.Y == 960);
+
+        // On screen while it changes
+        live.Perform(new SwiftEnum("showMessage", new() { ["_0"] = id.ToString(), ["_1"] = new JsonObject { ["Plate"] = "ABC 123" } }));
+        Check("messages: it goes up with its blank filled in", live.Message?.Text == "Car ABC 123 is blocking the drive");
+        var view = new ScreenView(Defaults.Audience) { Width = 960, Height = 540 };
+        var host = new Window { Content = view, SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None };
+        host.Show();
+        byte[] Corner() { var b = Save(view, 960, 540, Path.Combine(folder, "message.png")); var px = new byte[4]; b.CopyPixels(new Int32Rect(4, 535, 1, 1), px, 4, 0); return px; }
+        await Task.Delay(900);
+        bool dark = Corner()[2] < 60;
+        lib.EditShow(_ => M().Fill = new(1, 0, 0));
+        await Task.Delay(300);
+        Check("messages: a new look shows on one that is already up", dark && Corner()[2] > 200);
+        lib.EditShow(s => s.Macros[0].Actions.Add(SwiftEnum.Of("showMessage", id)));
+        Check("messages: what shows it is found", Steps.Uses(id, "showMessage").Count == 1);
+        e.Delete();
+        Check("messages: deleting takes it off the screen and out of the list", lib.Show.Messages.Count == had && e.Chosen != id);
+        await Task.Delay(900);
+        Check("messages: the bar is gone", Corner()[2] < 60);
+        host.Close();
+        live.Perform("hideMessage");
+
+        // Typing in the main window through a change to the library
+        main.ShowState(false, false); main.UpdateLayout();
+        System.Windows.Controls.TextBox Child() => Find<System.Windows.Controls.TextBox>(main).First(t => Equals(t.ToolTip, "Child"));
+        Child().Focus(); Child().Text = "Sam"; Child().Select(3, 0);
+        bool typing = System.Windows.Input.Keyboard.FocusedElement == Child();
+        var old = Child();
+        live.Perform(SwiftEnum.Of("setLook", lib.CurrentLook.Id));
+        await Task.Delay(300); main.UpdateLayout();
+        Check("messages: what the operator is typing stays, and so does the cursor", typing && Child() != old && Child().Text == "Sam" && System.Windows.Input.Keyboard.FocusedElement == Child() && Child().SelectionStart == 3);
+        Child().Text = "";
+        while (lib.Show.Messages.Count > 0) { e.Choose(lib.Show.Messages[0].Id); e.Delete(); }
+        Check("messages: there can be none", e.Chosen == null && !e.Canvas.IsVisible);
+        for (int i = 0; i < had; i++) lib.Undo();
+        Check("messages: undo brings them back", lib.Show.Messages.Count == had);
+        w.Close();
     }
 
     /// A silent sound file.

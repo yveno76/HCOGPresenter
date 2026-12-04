@@ -385,7 +385,7 @@ public class ScreenView : Grid
 
         var msg = look.Layers.Contains("messages") ? Now.Message : null;
         var def = Lib.Show.Messages.FirstOrDefault(d => d.Id == msg?.Id);
-        message.Set(def == null ? null : msg, "", () => new CanvasView(dc =>
+        message.Set(def == null ? null : msg, def == null ? "" : Json.Write(def.Box) + Json.Write(def.Style) + Json.Write(def.Fill), () => new CanvasView(dc =>
             Draw.Element(dc, new() { Text = msg!.Value.Text, Box = def!.Box, Style = def.Style, Fill = def.Fill }, Lib.DefaultTheme, false), Tokens.Ticks(msg!.Value.Text)), fade, false);
     }
 
