@@ -120,6 +120,8 @@ public static class SelfTest
         lib.Undo();
         w.Close();
 
+        await BackupsWork(folder);
+
         // Saved and read again
         lib.Close();
         Store.Open(root);
@@ -132,6 +134,76 @@ public static class SelfTest
         Store.Shared.EditShow(s => s.Playlists.Clear());
         Store.Shared.Close();
         Check("a damaged show.json is left as it is", File.ReadAllText(file) == "{ broken");
+        // Until a backup is restored
+        Store.Open(root);
+        int slides = Store.Shared.Presentations.Count;
+        Backups.BackUpIfDue();
+        var good = Backups.All().First(e => e.Note == "by hand");
+        Check("backups: a damaged library can be restored", Store.Shared.Damaged && Backups.Restore(good).StartsWith("Restored") && !Store.Shared.ReadOnly && Store.Shared.Problems.Count == 0);
+        Store.Shared.Close();
+        Check("backups: the damaged file is kept in a backup", File.ReadAllText(Path.Combine(Backups.All()[0].Folder, "show.json")) == "{ broken");
+        Store.Open(root);
+        Check("backups: what was restored is saved", Store.Shared.Problems.Count == 0 && Store.Shared.Presentations.Count == slides && Store.Shared.Show.Playlists.Count > 0);
+        Store.Shared.Close();
+    }
+
+    static async Task BackupsWork(string folder)
+    {
+        var lib = Store.Shared;
+        string Now() => Json.Write(lib.Show) + string.Concat(lib.Presentations.Select(p => p.Id + p.Name + Json.Write(p.Groups)));
+        if (Directory.Exists(Backups.Folder)) throw new IOException("backups were made before the test asked for one");
+        Backups.BackUpIfDue(); Backups.BackUpIfDue();
+        Check("backups: one a day", Backups.All() is [{ Note: "daily" }]);
+        var made = Backups.BackUp("by hand")!;
+        Check("backups: slides and settings, not media", File.Exists(Path.Combine(made, "show.json")) && Directory.GetFiles(Path.Combine(made, "Presentations")).Length == lib.Presentations.Count && !Directory.Exists(Path.Combine(made, "Media")));
+        var before = Now();
+        var song = lib.Presentations.First(p => lib.Show.Playlists.Any(l => l.Items.Any(i => i.PresentationID == p.Id)));
+        var other = lib.Presentations.First(p => p.Id != song.Id);
+        lib.Delete(song);
+        lib.Edit(other, () => other.Name = "Changed since");
+        var later = new Presentation { Name = "Made since" };
+        lib.Add(later);
+        lib.EditShow(s => { s.Playlists[0].Items.Add(new() { Kind = SwiftEnum.Of("presentation", later.Id) }); s.Playlists.Add(new() { Name = "Added since" }); });
+        var since = Now();
+        var entry = Backups.All().First(e => e.Folder == made);
+        var said = Backups.Restore(entry);
+        Check("backups: restoring puts everything back", said.StartsWith("Restored") && Now() == before);
+        Check("backups: a backup of now comes first", Backups.All().Count == 3 && Backups.All().Any(e => e.Note.StartsWith("before restoring")));
+        lib.Undo();
+        Check("backups: undo takes a restore back, services and all", Now() == since);
+        lib.Redo(); bool again = Now() == before;
+        lib.Undo(); again &= Now() == since;
+        lib.Redo();
+        Check("backups: redo and undo go on working", again && Now() == before);
+
+        // One bad file in a backup, or a whole bad backup
+        var bad = Directory.GetFiles(Path.Combine(made, "Presentations"))[0]; var was = File.ReadAllText(bad);
+        File.WriteAllText(bad, "{ broken");
+        said = Backups.Restore(entry);
+        Check("backups: a song that can't be read in the backup is left alone", said.Contains(Path.GetFileName(bad)) && Now() == before);
+        File.WriteAllText(bad, was);
+        var empty = Path.Combine(Backups.Folder, "2020-01-01 10.00.00");
+        Directory.CreateDirectory(empty);
+        File.Copy(Path.Combine(made, "show.json"), Path.Combine(empty, "show.json"));
+        Check("backups: one without its slides changes nothing", Backups.Restore(Backups.All()[^1]).StartsWith("Nothing was changed") && Now() == before);
+        Directory.Delete(empty, true);
+
+        // No room, or no permission: a file where the folder should be
+        Directory.Move(Backups.Folder, Backups.Folder + " away");
+        File.WriteAllText(Backups.Folder, "");
+        bool failed = Backups.BackUp("by hand") == null && Backups.Error != null && lib.Problems.Contains(Backups.Error);
+        File.Delete(Backups.Folder); Directory.Move(Backups.Folder + " away", Backups.Folder);
+        Check("backups: one that fails says so until one works", failed && Backups.BackUp("test") != null && lib.Problems.Count == 0);
+
+        var w = Dialogs.BackupsWindow(null);
+        w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = w.Top = -20000; w.ShowActivated = false;
+        w.Show();
+        await Task.Delay(200);
+        var page = (FrameworkElement)w.Content;
+        var time = Backups.All()[0].Date.ToShortTimeString();
+        Check("backups: the window lists each with its time", Find<System.Windows.Controls.TextBlock>(w).Any(t => t.Text.EndsWith(time)) && Find<System.Windows.Controls.Button>(w).Count(b => Equals(b.Content, "Restore…")) == Backups.All().Count);
+        Save(w, (int)w.ActualWidth, (int)w.ActualHeight, Path.Combine(folder, "backups.png"));
+        w.Close();
     }
 
     static async Task Editor(string folder, MainWindow w, Guid id)

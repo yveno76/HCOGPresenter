@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -89,6 +90,61 @@ public static class Dialogs
                 made = new() { Name = name.Text.Trim(), Groups = groups };
                 return null;
             })) { Lib.Add(made!); owner.OpenNew(made!); }
+    }
+
+    public static void Backups(Window owner) => BackupsWindow(owner).ShowDialog();
+
+    public static Window BackupsWindow(Window? owner)
+    {
+        var w = new Window
+        {
+            Title = "Backups", Owner = owner, Width = 560, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Ui.Surface, Foreground = Ui.Ink, FontFamily = Ui.Font, FontSize = 13,
+        };
+        var about = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 0, 0, 12),
+            Text = $"Your slides, services and settings are copied every day, and the last {CueScreens.Backups.Keep} copies are kept. Pictures, videos and music are not copied. The copies are on this PC, inside the library folder." };
+        var said = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 10) };
+        void Say(string s) { said.Text = s; Show(); }
+        var list = new StackPanel();
+        Button now = null!;
+        now = Ui.Button("Back up now", () => Say(CueScreens.Backups.BackUp("by hand") == null ? CueScreens.Backups.Error! : "Backed up."), null, true);
+        void Show()
+        {
+            now.IsEnabled = !Lib.ReadOnly;
+            list.Children.Clear();
+            var all = CueScreens.Backups.All();
+            if (all.Count == 0) list.Children.Add(Ui.Text("None yet.", 13, Ui.Muted));
+            foreach (var e in all)
+            {
+                var when = e.Date.ToString("ddd d MMM yyyy", CultureInfo.CurrentCulture) + ", " + e.Date.ToShortTimeString();
+                var restore = Ui.Button("Restore…", () =>
+                {
+                    if (App.Interactive && MessageBox.Show(w, $"Put everything back to how it was on {when}?\n\nSlides, services and settings made or changed since then go back too. A backup of now is made first."
+                        + (Live.Shared.Slide != null ? "\n\nA slide is on screen, and it may change." : ""), App.Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+                    Say(CueScreens.Backups.Restore(e));
+                });
+                restore.IsEnabled = !Lib.ReadOnly || Lib.Damaged;
+                var note = Ui.Text($"{e.Presentations} presentation{(e.Presentations == 1 ? "" : "s")}" + (e.Note is "" or "daily" ? "" : ", " + e.Note), 12, Ui.Muted);
+                var row = new DockPanel { Margin = new(0, 3, 6, 3) };
+                row.Children.Add(Ui.Dock(restore, Dock.Right));
+                row.Children.Add(Ui.Column(Ui.Text(when, 13), note));
+                list.Children.Add(row);
+            }
+        }
+        var open = Ui.Button("Open the folder", () =>
+        {
+            try { Directory.CreateDirectory(CueScreens.Backups.Folder); System.Diagnostics.Process.Start("explorer.exe", $"\"{CueScreens.Backups.Folder}\"").Dispose(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Say(e.Message); }
+        });
+        Show();
+        said.Text = CueScreens.Backups.Error ?? "";
+        var scroll = Ui.Scroll(list);
+        scroll.MaxHeight = 420;
+        var page = Ui.Column(about, Ui.Row(now, open), said, scroll);
+        page.Margin = new(18);
+        w.Content = page;
+        w.PreviewKeyDown += (_, k) => { if (k.Key == System.Windows.Input.Key.Escape) w.Close(); };
+        return w;
     }
 
     public static void Import(Window owner) => ImportWindow(owner).ShowDialog();

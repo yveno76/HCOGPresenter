@@ -17,6 +17,11 @@ No screen has an output at first: choose a display for each one under Screens.
 Turn on the remote under Remote, set a password and let other devices connect. It is off at first, and then only this PC
 can reach it. The same addresses as the Mac app's (`/api/status`, `/api/command` and so on) work for other controllers.
 
+## Backups
+
+Slides and settings are copied every day to `Backups` in the library, and the newest 30 copies are kept. Media is not
+copied. To put one back, switch to Edit and choose Backups. This also works when `show.json` is damaged.
+
 ## Test it
 
     HCOGPresenter.exe --selftest <empty folder>
@@ -35,4 +40,4 @@ Video and music playback and real display outputs need checking by hand.
 - Editors for overlays and messages, and macro steps that send MIDI, OSC or other commands to other equipment
 - Chords, the band's playback and other screens on the stage display, text build animations, glow, gradient and line box effects, scrolling text and lower third designs
 - Videos inside a slide and video theme backgrounds (a placeholder shows instead)
-- Audio playlists, backups, the changes list and customizing Show mode
+- Audio playlists, finding missing media, moving the library, the changes list and customizing Show mode

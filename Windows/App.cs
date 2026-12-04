@@ -43,6 +43,7 @@ public class App : Application
             Outputs.Start();
             NetAccess.Open(NetAccess.DefaultFile);
             RemoteServer.Apply();
+            Backups.Start();
         };
         app.Exit += (_, _) => { RemoteServer.Stop(); Store.Shared.Close(); };
         return app.Run();

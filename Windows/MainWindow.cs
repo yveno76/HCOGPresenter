@@ -614,6 +614,12 @@ public class MainWindow : Window
         tools.Children.Add(text);
         tools.Children.Add(Ui.Row(Ui.Button("Show", () => Now.Perform(SwiftEnum.Of("stageMessage", text.Text))), Ui.Button("Hide", () => Now.Perform("hideStageMessage"))));
         if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); tools.Children.Add(edit); }
+
+        if (!editing) return;
+        Head("Library");
+        var backups = Ui.Button("Backups…", () => Dialogs.Backups(this), "Put the slides and settings back to an earlier day");
+        backups.HorizontalAlignment = HorizontalAlignment.Left;
+        tools.Children.Add(backups);
     }
 
     // Keeping up with what is live

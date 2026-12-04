@@ -26,6 +26,9 @@ public class Store
     public event Action? Changed;
     public List<string> Problems { get; } = [];
     public bool ReadOnly { get; private set; }
+    /// show.json couldn't be read. Nothing is saved until a backup is restored.
+    public bool Damaged { get; private set; }
+    public bool Unsaved => dirty.Count > 0 || showDirty;
 
     readonly Dictionary<Guid, string> fileNames = [];
     readonly HashSet<Guid> dirty = [];
@@ -46,6 +49,8 @@ public class Store
 
     static bool IsFileError(Exception e) => e is IOException or UnauthorizedAccessException;
 
+    const string Unread = "show.json could not be read";
+
     // Loading
 
     void Load()
@@ -62,8 +67,9 @@ public class Store
             {
                 // Never write over a library that couldn't be read.
                 Show = Defaults.Show();
+                Damaged = !ReadOnly;
                 ReadOnly = true;
-                Problems.Add($"show.json could not be read ({e.Message}). Running on defaults; nothing will be saved.");
+                Problems.Add($"{Unread} ({e.Message}). Running on defaults; nothing will be saved." + (Damaged ? " In Edit, Backups can put it right." : ""));
             }
         }
         foreach (var f in Directory.GetFiles(PresentationsDir, "*.json"))
@@ -298,6 +304,55 @@ public class Store
         else if (s.Id is { } id) Remove(id);
         if (s.Show != null) RestoreShow(s.Show);
         return back;
+    }
+
+    // Backups
+
+    /// A backup's contents, with the names of the presentation files in it that can't be read.
+    public record Copy(string Show, List<Presentation> Presentations, List<string> Unreadable);
+
+    public Copy ReadCopy(string folder)
+    {
+        var show = RemapMedia(File.ReadAllText(Path.Combine(folder, "show.json")));
+        Json.Read<ShowConfig>(show);
+        var copy = new Copy(show, [], []);
+        foreach (var f in Directory.GetFiles(Path.Combine(folder, "Presentations"), "*.json"))
+        {
+            try { copy.Presentations.Add(Json.Read<Presentation>(RemapMedia(File.ReadAllText(f)))); }
+            catch (Exception e) when (!IsFileError(e)) { copy.Unreadable.Add(Path.GetFileName(f)); }
+        }
+        return copy;
+    }
+
+    /// Makes the library the same as the copy, as one undo step. Outputs, the live look and the remote stay as they are.
+    public void PutInPlace(Copy copy)
+    {
+        if (Damaged) { Damaged = ReadOnly = false; Problems.RemoveAll(p => p.StartsWith(Unread)); }
+        // The show is in the step twice because taking presentations out also takes them out of the services: the first
+        // one put back keeps the services whole for redo, and the last one leaves them whole.
+        var show = new Step(null, null, Json.Write(Show));
+        var steps = new List<Step> { show };
+        Quietly(() =>
+        {
+            var keep = copy.Presentations.Select(p => p.Id).ToHashSet();
+            foreach (var p in Presentations.Where(p => !keep.Contains(p.Id) && !copy.Unreadable.Contains(fileNames.GetValueOrDefault(p.Id, ""), StringComparer.OrdinalIgnoreCase)).ToList())
+            {
+                steps.Add(new(p.Id, Json.Write(p), null));
+                Remove(p.Id);
+            }
+            foreach (var p in copy.Presentations.DistinctBy(p => p.Id))
+            {
+                var now = Presentation(p.Id) is { } had ? Json.Write(had) : null;
+                if (now == Json.Write(p)) continue;
+                steps.Add(new(p.Id, now, null));
+                Replace(p);
+            }
+            RestoreShow(copy.Show);
+            Repair();
+        });
+        steps.Add(show);
+        Did(new(null, null, null, steps));
+        SaveNow();
     }
 
     void Sort() => Presentations.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
