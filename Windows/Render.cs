@@ -81,10 +81,19 @@ public static class Draw
         foreach (var e in s.Elements) Element(dc, e, theme, true);
     }
 
+    /// Text in the standard box follows the theme's box, so a lower third look moves the lyrics down.
+    public static Box BoxOf(SlideElement e, Theme theme) => e.Kind == "text" && e.Box.IsSafe ? theme.TextBox : e.Box;
+
+    /// Where the words go inside their box: a filled box keeps them off its edges.
+    public static Rect Inside(SlideElement e, Rect r)
+    {
+        if (e.Fill != null) r.Inflate(-Math.Min(16, r.Width / 2), -Math.Min(16, r.Height / 2));
+        return r;
+    }
+
     public static void Element(DrawingContext dc, SlideElement e, Theme theme, bool themeBox)
     {
-        // Text in the standard box follows the theme's box, so a lower third look moves the lyrics down.
-        var r = (themeBox && e.Kind == "text" && e.Box.IsSafe ? theme.TextBox : e.Box).Rect;
+        var r = (themeBox ? BoxOf(e, theme) : e.Box).Rect;
         double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
         dc.PushOpacity(Math.Clamp(e.Opacity, 0, 1));
         dc.PushTransform(new RotateTransform(e.Rotation, cx, cy));
@@ -95,10 +104,7 @@ public static class Draw
         {
             if (e.Fill != null || pen != null) dc.DrawRoundedRectangle(e.Fill?.Brush, pen, r, e.CornerRadius, e.CornerRadius);
             if (e.Kind == "text")
-            {
-                if (e.Fill != null) r.Inflate(-Math.Min(16, r.Width / 2), -Math.Min(16, r.Height / 2));
-                Words(dc, e.Text, e.Style ?? theme.Text, r, e.Spans);
-            }
+                Words(dc, e.Text, e.Style ?? theme.Text, Inside(e, r), e.Spans);
             else if (e.Kind == "image" && Image(e.ImagePath) is { } img)
             {
                 var at = Place(img.PixelWidth, img.PixelHeight, r.Size, new() { Scaling = "fit" });
@@ -136,7 +142,22 @@ public static class Draw
 
     static readonly Dictionary<string, FontFamily> families = [];
     /// The style's font, or Segoe UI where it isn't installed (Figtree is a free download).
-    static FontFamily Family(string name) => families.TryGetValue(name, out var f) ? f : families[name] = new(name + ", Segoe UI");
+    public static FontFamily Family(string name) => families.TryGetValue(name, out var f) ? f : families[name] = new(name + ", Segoe UI");
+
+    static bool Fits(List<TextSpan>? spans, string text) => spans != null && spans.Sum(s => s.Text.Length) == text.Length;
+    public static FontWeight Weight(bool bold, TextStyle st) => !bold ? FontWeights.Normal : st.Weight >= 700 ? FontWeights.Black : FontWeights.Bold;
+    public static TextDecorationCollection Lines(TextSpan s) =>
+        [.. s.Underline == true ? TextDecorations.Underline : [], .. s.Strike == true ? TextDecorations.Strikethrough : []];
+
+    /// How much smaller the words are drawn to fit their box, no smaller than a quarter.
+    public static double Shrink(string text, TextStyle st, Rect r, List<TextSpan>? spans)
+    {
+        bool Ok(double k) { var t = Layout(text, st, st.Size * k, r.Width, spans); return t.Height <= r.Height + 0.5 && t.MinWidth <= r.Width + 0.5; }
+        if (!st.ShrinkToFit || Ok(1)) return 1;
+        double lo = 0.25, hi = 1;
+        for (int i = 0; i < 7; i++) { double mid = (lo + hi) / 2; if (Ok(mid)) lo = mid; else hi = mid; }
+        return lo;
+    }
 
     static FormattedText Layout(string text, TextStyle st, double size, double width, List<TextSpan>? spans)
     {
@@ -148,17 +169,16 @@ public static class Draw
             LineHeight = Math.Max(1, size * face.FontFamily.LineSpacing + st.LineSpacing * size / st.Size),
         };
         // Words formatted one by one. Left plain when the formatting no longer matches the words.
-        if (spans != null && spans.Sum(s => s.Text.Length) == text.Length)
+        if (Fits(spans, text))
         {
             int at = 0;
-            foreach (var s in spans)
+            foreach (var s in spans!)
             {
                 int n = s.Text.Length;
                 if (n == 0) continue;
-                if (s.Bold is { } b) f.SetFontWeight(b ? (st.Weight >= 700 ? FontWeights.Black : FontWeights.Bold) : FontWeights.Normal, at, n);
-                if (s.Italic == true) f.SetFontStyle(FontStyles.Italic, at, n);
-                if (s.Underline == true) f.SetTextDecorations(TextDecorations.Underline, at, n);
-                else if (s.Strike == true) f.SetTextDecorations(TextDecorations.Strikethrough, at, n);
+                if (s.Bold is { } b) f.SetFontWeight(Weight(b, st), at, n);
+                if (s.Italic is { } i) f.SetFontStyle(i ? FontStyles.Italic : FontStyles.Normal, at, n);
+                if (s.Underline == true || s.Strike == true) f.SetTextDecorations(Lines(s), at, n);
                 if (s.Color != null) f.SetForegroundBrush(s.Color.Brush, at, n);
                 if (s.Scale is > 0 and var k) f.SetFontSize(size * k, at, n);
                 if (s.Font != null) f.SetFontFamily(Family(s.Font), at, n);
@@ -168,24 +188,22 @@ public static class Draw
         return f;
     }
 
-    /// Words in a box, made smaller until they fit (no smaller than a quarter).
+    /// Words in a box, made smaller until they fit.
     public static void Words(DrawingContext dc, string text, TextStyle st, Rect r, List<TextSpan>? spans = null)
     {
         text = st.Cased(Tokens.Fill(text));
         if (text.Trim() == "" || r.Width < 1 || r.Height < 1 || st.Size <= 0) return;
-        var f = Layout(text, st, st.Size, r.Width, spans);
-        bool Fits(FormattedText t) => t.Height <= r.Height + 0.5 && t.MinWidth <= r.Width + 0.5;
-        if (st.ShrinkToFit && !Fits(f))
-        {
-            double lo = 0.25, hi = 1;
-            for (int i = 0; i < 7; i++)
-            {
-                double mid = (lo + hi) / 2;
-                if (Fits(Layout(text, st, st.Size * mid, r.Width, spans))) lo = mid; else hi = mid;
-            }
-            f = Layout(text, st, st.Size * lo, r.Width, spans);
-        }
+        var f = Layout(text, st, st.Size * Shrink(text, st, r, spans), r.Width, spans);
         var at = new Point(r.X, st.VAlign switch { "top" => r.Y, "bottom" => r.Bottom - f.Height, _ => r.Y + (r.Height - f.Height) / 2 });
+        if (Fits(spans, text))
+        {
+            int start = 0;
+            foreach (var s in spans!)
+            {
+                if (s.Highlight != null && s.Text != "") dc.DrawGeometry(s.Highlight.Brush, null, f.BuildHighlightGeometry(at, start, s.Text.Length));
+                start += s.Text.Length;
+            }
+        }
         if (st.Shadow || st.Outline > 0)
         {
             var g = f.BuildGeometry(at);

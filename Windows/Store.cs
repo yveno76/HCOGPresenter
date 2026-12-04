@@ -31,7 +31,9 @@ public class Store
     readonly HashSet<Guid> dirty = [];
     bool showDirty;
     readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromSeconds(0.6) };
-    readonly Stack<Action> undo = new();
+    /// What to put back: a presentation as it was (null for one that wasn't there), the show as it was, or both.
+    record Step(Guid? Id, string? Presentation, string? Show);
+    readonly Stack<Step> undo = new(), redo = new();
 
     Store(string root)
     {
@@ -180,7 +182,7 @@ public class Store
     {
         var before = Json.Write(p);
         change();
-        undo.Push(() => Replace(Json.Read<Presentation>(before)));
+        Did(new(p.Id, before, null));
         Touched(p);
     }
 
@@ -202,7 +204,7 @@ public class Store
     public void Add(Presentation p)
     {
         Presentations.Add(p);
-        undo.Push(() => Remove(p.Id));
+        Did(new(p.Id, null, null));
         Touched(p);
     }
 
@@ -211,7 +213,7 @@ public class Store
         var show = Json.Write(Show);
         var copy = Json.Write(p);
         Remove(p.Id);
-        undo.Push(() => { Replace(Json.Read<Presentation>(copy)); RestoreShow(show); });
+        Did(new(p.Id, copy, show));
     }
 
     void Remove(Guid id)
@@ -233,7 +235,7 @@ public class Store
     {
         var before = undoable ? Json.Write(Show) : null;
         change(Show);
-        if (before != null) undo.Push(() => RestoreShow(before));
+        if (before != null) Did(new(null, null, before));
         showDirty = true;
         Notify();
     }
@@ -254,7 +256,19 @@ public class Store
         Notify();
     }
 
-    public void Undo() { if (undo.TryPop(out var u)) u(); }
+    void Did(Step s) { undo.Push(s); redo.Clear(); }
+    public void Undo() { if (undo.TryPop(out var s)) redo.Push(PutBack(s)); }
+    public void Redo() { if (redo.TryPop(out var s)) undo.Push(PutBack(s)); }
+
+    /// Returns the step that takes it back again.
+    Step PutBack(Step s)
+    {
+        var back = new Step(s.Id, Presentation(s.Id) is { } now ? Json.Write(now) : null, s.Show == null ? null : Json.Write(Show));
+        if (s.Presentation != null) Replace(Json.Read<Presentation>(s.Presentation));
+        else if (s.Id is { } id) Remove(id);
+        if (s.Show != null) RestoreShow(s.Show);
+        return back;
+    }
 
     void Sort() => Presentations.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
 

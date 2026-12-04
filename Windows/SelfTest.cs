@@ -103,6 +103,7 @@ public static class SelfTest
             var c = (FrameworkElement)w.Content;
             Save(c, (int)c.ActualWidth, (int)c.ActualHeight, Path.Combine(folder, name + ".png"));
         }
+        await Editor(folder, w, holy.Id);
         w.Close();
 
         // Saved and read again
@@ -117,6 +118,92 @@ public static class SelfTest
         Store.Shared.EditShow(s => s.Playlists.Clear());
         Store.Shared.Close();
         Check("a damaged show.json is left as it is", File.ReadAllText(file) == "{ broken");
+    }
+
+    static async Task Editor(string folder, MainWindow w, Guid id)
+    {
+        var lib = Store.Shared;
+        Presentation P() => lib.Presentation(id)!;
+        Slide Saved(int i = 0) => P().Groups[0].Slides[i];
+        var ed = w.EditSlide(P(), Saved());
+        async Task Settle() { await Task.Delay(300); w.UpdateLayout(); }
+        await Settle();
+        var c = ed.Canvas;
+        void Mouse(Point from, Point to, bool shift = false) { c.Press(from); c.Drag(to, shift); c.Release(); }
+
+        ed.Add(new() { Kind = "shape", Fill = RGBA.Refresh, Box = new(300, 200, 400, 200) });
+        await Settle();
+        Guid shape = c.Selected[0].Id;
+        Box At() => Saved().Elements.First(e => e.Id == shape).Box;
+        Check("editor: an added shape is saved", Saved().Elements.Count == 2);
+        c.Snap = false;
+        Mouse(new(500, 300), new(637, 411));
+        Check("editor: dragging moves it", At() is { X: 437, Y: 311, W: 400, H: 200 });
+        Mouse(new(837, 511), new(937, 561));
+        Check("editor: a corner sizes it", At() is { X: 437, Y: 311, W: 500, H: 250 });
+        Mouse(new(437, 311), new(537, 311), true);
+        Check("editor: Shift keeps its shape, and the far corner stays", At() is { X: 537, Y: 361, W: 400, H: 200 });
+        lib.Undo(); await Settle();
+        Check("editor: undo takes back one drag", At() is { X: 437, Y: 311, W: 500, H: 250 });
+        lib.Undo(); lib.Redo(); await Settle();
+        Check("editor: redo puts it back", At() is { X: 437, W: 500 });
+        c.Snap = true;
+        Mouse(new(687, 436), new(957, 436));
+        Check("editor: it snaps to the middle", At().X + At().W / 2 == 960);
+        ed.Duplicate(); await Settle();
+        Check("editor: duplicate", Saved().Elements.Count == 3 && c.Picked.Count == 1 && !c.Picked.Contains(shape));
+        c.Pick(Saved().Elements.Where(e => e.Kind == "shape").Select(e => e.Id));
+        Arranger.Align(c.Selected, c.BoxOf, "left");
+        Check("editor: align lines them up", c.Selected.Select(e => e.Box.X).Distinct().Count() == 1);
+        lib.Undo(); await Settle();
+
+        // Typing, with some words formatted
+        var text = Saved().Elements.First(e => e.Kind == "text");
+        c.Pick([text.Id]);
+        c.StartTyping();
+        c.EndTyping();
+        Check("editor: opening the words and leaving changes nothing", Saved().Elements.First(e => e.Kind == "text").Spans == null);
+        c.StartTyping();
+        var box = c.WordsBox!;
+        box.Document = new(new System.Windows.Documents.Paragraph(new System.Windows.Documents.Run("One two")))
+        {
+            FontFamily = box.Document.FontFamily, FontSize = box.Document.FontSize, FontWeight = box.Document.FontWeight, FontStyle = box.Document.FontStyle, Foreground = box.Document.Foreground,
+        };
+        box.Selection.Select(box.Document.ContentStart.GetPositionAtOffset(6)!, box.Document.ContentEnd);
+        box.Selection.ApplyPropertyValue(System.Windows.Documents.TextElement.ForegroundProperty, RGBA.Hex("#F2B84B")!.Brush);
+        System.Windows.Documents.EditingCommands.ToggleUnderline.Execute(null, box);
+        c.EndTyping(); await Settle();
+        text = Saved().Elements.First(e => e.Kind == "text");
+        Check("editor: typed words are saved, with their formatting: " + string.Join("|", (text.Spans ?? []).Select(s => s.Text)), text.Text == "One two"
+            && text.Spans is [{ Text: "One ", Color: null, Underline: null }, { Text: "two", Underline: true, Color.HexString: "#F2B84B" }]);
+        var before = Json.Write(text.Spans);
+        c.StartTyping();
+        var read = RichWords.Read(c.WordsBox!);
+        c.EndTyping();
+        Check("editor: formatted words open as they were saved", read.Text == "One two" && Json.Write(read.Spans) == before);
+        Check("formatting follows a plain edit", RichWords.Refit(text.Spans, "One more two") is [{ Text: "One more " }, { Text: "two", Underline: true }]);
+        c.Pick([shape]);
+        await Settle();
+        var all = (FrameworkElement)w.Content;
+        Save(all, (int)all.ActualWidth, (int)all.ActualHeight, Path.Combine(folder, "editor.png"));
+        c.Pick([text.Id]); c.StartTyping(); c.Guides = true; await Settle();
+        Save(all, (int)all.ActualWidth, (int)all.ActualHeight, Path.Combine(folder, "editor-words.png"));
+        c.EndTyping();
+
+        // Slides
+        int n = P().Groups[0].Slides.Count;
+        Guid first = Saved().Id, second = Saved(1).Id;
+        ed.MoveSlide(first, second, true);
+        Check("editor: slides can be reordered", Saved().Id == second && Saved(1).Id == first);
+        lib.Undo();
+        ed.NewSlide(P().Groups[0].Id); await Settle();
+        Check("editor: a new slide comes after this one", P().Groups[0].Slides.Count == n + 1 && Saved(1).PlainText == "");
+        lib.Undo();
+        Saved().Notes = "kept";
+        int slideCount = P().Ordered().Count;
+        LyricParser.Merge(P(), LyricParser.Write(P()).Replace("One two", "One two three"), 0);
+        Check("edit as text changes only the words", P().Ordered().Count == slideCount && Saved() is { Notes: "kept", Elements.Count: > 1 } && Saved().PlainText == "One two three");
+        w.ShowState(false, false);
     }
 
     static RenderTargetBitmap Save(Visual v, int width, int height, string file)

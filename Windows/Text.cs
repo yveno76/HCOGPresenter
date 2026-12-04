@@ -56,6 +56,39 @@ public static class LyricParser
         return null;
     }
 
+    /// A slide with no words, written as a line of its own so it isn't lost.
+    const string Blank = "~";
+
+    public static string Write(Presentation p) => string.Join("\n\n", p.Groups.Select(g => $"[{g.Name}]\n" + string.Join("\n\n", g.Slides.Select(s =>
+        s.Elements.FirstOrDefault(e => e.Kind == "text")?.Text is { } t && t.Trim() != "" ? t : Blank))));
+
+    /// Puts edited words back. Each section and slide is matched to the old one in its place, and only its first text
+    /// box changes, so media, notes, timing and other objects stay.
+    public static void Merge(Presentation p, string text, int linesPerSlide)
+    {
+        var old = p.Groups;
+        var used = new HashSet<Guid>();
+        Slide Put(Slide fresh, Slide? s)
+        {
+            var words = fresh.PlainText.Trim() == Blank ? "" : fresh.PlainText;
+            if (s == null) { if (words == "") fresh.Elements.Clear(); return fresh; }
+            var t = s.Elements.FirstOrDefault(e => e.Kind == "text");
+            if (t == null) { if (words != "") s.Elements.Insert(0, new() { Text = words }); }
+            else if (words == "" && t.Box.IsSafe && t.Style == null) s.Elements.Remove(t);
+            else { t.Spans = RichWords.Refit(t.Spans, words); t.Text = words; }
+            return s;
+        }
+        p.Groups = Parse(text, linesPerSlide).Select((g, i) =>
+        {
+            var o = old.ElementAtOrDefault(i) is { } same && same.Name == g.Name && !used.Contains(same.Id) ? same : old.FirstOrDefault(x => x.Name == g.Name && !used.Contains(x.Id));
+            if (o == null) { foreach (var s in g.Slides) Put(s, null); return g; }
+            used.Add(o.Id);
+            o.Slides = g.Slides.Select((s, n) => Put(s, o.Slides.ElementAtOrDefault(n))).ToList();
+            return o;
+        }).ToList();
+        foreach (var a in p.Arrangements) a.GroupIDs.RemoveAll(id => p.Groups.All(g => g.Id != id));
+    }
+
     public static List<SlideGroup> Parse(string text, int linesPerSlide = 0)
     {
         var groups = new List<SlideGroup>();

@@ -81,32 +81,15 @@ public static class Dialogs
             })) { Lib.Add(made!); owner.OpenNew(made!); }
     }
 
-    public static void EditSlide(Window owner, Presentation p, Slide s)
+    public static void EditAsText(Window owner, Presentation p)
     {
         var body = new StackPanel();
-        var texts = s.Elements.Where(e => e.Kind == "text").ToList();
-        if (texts.Count == 0) texts.Add(new() { Text = "" });
-        var boxes = texts.Select((e, i) => Add(body, texts.Count == 1 ? "Words" : $"Text box {i + 1}", Lines(e.Text, texts.Count == 1 ? 180 : 90))).ToList();
-        if (s.Chords != null) body.Children.Add(new TextBlock { Text = "This slide has chords. Changing its words removes them.", Foreground = Ui.Warning, Margin = new(0, 4, 0, 0) });
-        var label = Add(body, "Label", new TextBox { Text = s.Label });
-        var notes = Add(body, "Notes, for the stage display", Lines(s.Notes, 70));
-        var advance = Add(body, "Move on by itself after (seconds, empty for never)", new TextBox { Text = s.AutoAdvance?.ToString() ?? "" });
-        double secs = 0;
-        if (!Form(owner, "Edit slide", 520, body, "Save", () => advance.Text.Trim() != "" && (!Num(advance, out secs) || secs < 0.5) ? "The time must be half a second or more." : null)) return;
-        Lib.Edit(p, () =>
-        {
-            for (int i = 0; i < texts.Count; i++)
-            {
-                var now = boxes[i].Text.ReplaceLineEndings("\n");
-                if (now == texts[i].Text) continue;
-                texts[i].Text = now;
-                texts[i].Spans = null;              // formatting laid over the old words no longer fits
-                s.Chords = null;
-                if (!s.Elements.Contains(texts[i])) s.Elements.Add(texts[i]);
-            }
-            s.Label = label.Text.Trim(); s.Notes = notes.Text.ReplaceLineEndings("\n");
-            s.AutoAdvance = advance.Text.Trim() == "" ? null : secs;
-        });
+        var before = LyricParser.Write(p);
+        var words = Add(body, "Section names in brackets, like [Chorus], start a section. A blank line starts a new slide, and ~ is an empty one.", Lines(before, 420));
+        var per = Add(body, "Lines on each slide", new ComboBox { ItemsSource = new[] { "As written", "1", "2", "3", "4", "5", "6" }, SelectedIndex = 0 });
+        if (Form(owner, p.Name, 600, body, "Apply", () => words.Text.Trim() == "" ? "There are no words." : null)
+            && (words.Text.ReplaceLineEndings("\n") != before || per.SelectedIndex > 0))
+            Lib.Edit(p, () => LyricParser.Merge(p, words.Text, per.SelectedIndex));
     }
 
     /// Each screen's display, and what it shows in the current look.

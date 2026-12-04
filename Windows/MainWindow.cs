@@ -70,6 +70,8 @@ public class MainWindow : Window
     Guid? programScreen;
     (Guid?, int) scrolledTo;
     bool rebuildPending;
+    readonly Grid columns;
+    SlideEditor? editor;
 
     public MainWindow()
     {
@@ -84,7 +86,7 @@ public class MainWindow : Window
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         root.RowDefinitions.Add(new());
         root.Children.Add(toolbar);
-        var columns = Ui.At(new Grid(), 0, 1);
+        columns = Ui.At(new Grid(), 0, 1);
         columns.ColumnDefinitions.Add(new() { Width = new(260), MinWidth = 180 });
         columns.ColumnDefinitions.Add(new() { MinWidth = 420 });
         columns.ColumnDefinitions.Add(new() { Width = new(300), MinWidth = 220 });
@@ -101,6 +103,7 @@ public class MainWindow : Window
         Now.Tick += OnTick;
         Closed += (_, _) => { Lib.Changed -= Rebuild; Now.Changed -= RefreshLive; Now.Tick -= OnTick; };
         PreviewKeyDown += OnKey;
+        Closing += (_, _) => editor?.Finish();
         BuildAll();
     }
 
@@ -159,7 +162,8 @@ public class MainWindow : Window
     {
         liveUpdates.Clear(); tickUpdates.Clear(); thumbs.Clear();
         if (Lib.Playlist(playlistID) == null) playlistID = Lib.CurrentPlaylist?.Id;
-        BuildToolbar(); BuildLeft(); BuildSlides(); BuildStrip(); BuildTools(); BuildBin();
+        if (editor != null && (!editing || !editor.Refresh())) CloseEditor();
+        BuildToolbar(); BuildLeft(); if (editor == null) BuildSlides(); BuildStrip(); BuildTools(); BuildBin();
         var main = Lib.Show.Screens.FirstOrDefault(s => s.Role == "audience" && s.Enabled);
         if (main?.Id != programScreen || programHost.Child == null)
         {
@@ -323,12 +327,14 @@ public class MainWindow : Window
     }
     void Open(Playlist pl, int i)
     {
+        CloseEditor();
         Focus(pl.Id, i);
         BuildAll();
         ScrollTo(thumbs.FirstOrDefault(t => t.Item == i).Frame);
     }
     void OpenAlone(Presentation p)
     {
+        CloseEditor();
         presentationID = p.Id; itemIndex = null;
         Now.FocusPresentation = p.Id; Now.FocusItem = null; Now.FocusPlaylist = null;
         BuildAll();
@@ -338,6 +344,24 @@ public class MainWindow : Window
     {
         if (pl.Items[item].PresentationID != null) Focus(pl.Id, item);
         Now.Perform(new SwiftEnum("triggerPlaylistItem", new() { ["playlist"] = pl.Id.ToString(), ["item"] = item, ["slide"] = slide }));
+    }
+    public SlideEditor EditSlide(Presentation p, Slide s)
+    {
+        CloseEditor();
+        editor = new(p.Id, s.Id, () => { CloseEditor(); BuildAll(); });
+        Grid.SetColumn(editor, 1);
+        Grid.SetColumnSpan(editor, 2);
+        columns.Children.Add(editor);
+        editor.ShowLive();
+        editor.Canvas.Focus();
+        return editor;
+    }
+    void CloseEditor()
+    {
+        if (editor is not { } e) return;
+        editor = null;
+        e.Finish();
+        columns.Children.Remove(e);
     }
     void ScrollTo(FrameworkElement? e) { if (e != null) Dispatcher.BeginInvoke(() => e.BringIntoView(), DispatcherPriority.Background); }
 
@@ -397,7 +421,7 @@ public class MainWindow : Window
             Now.Trigger(new(p.Id, ps.Index));
         }
         // Show fires on a click. Edit needs a double-click to open the slide, so editing never changes the screens.
-        b.MouseLeftButtonDown += (_, e) => { if (!editing) Go(); else if (e.ClickCount == 2) Dialogs.EditSlide(this, p, s); };
+        b.MouseLeftButtonDown += (_, e) => { if (!editing) Go(); else if (e.ClickCount == 2) EditSlide(p, s); };
         if (editing) b.ContextMenu = SlideMenu(p, ps, Go);
         thumbs.Add((p.Id, ps.Index, item, b));
         return b;
@@ -415,7 +439,7 @@ public class MainWindow : Window
         var m = new ContextMenu();
         foreach (var (title, act) in new (string, Action)[]
         {
-            ("Put on screen now", go), ("Edit slide…", () => Dialogs.EditSlide(this, p, s)),
+            ("Put on screen now", go), ("Edit slide", () => EditSlide(p, s)), ("Edit as text…", () => Dialogs.EditAsText(this, p)),
             ("Add a slide after", () => Edit(() => g.Slides.Insert(g.Slides.IndexOf(s) + 1, Slide.Of("New slide")))),
             ("Duplicate", () => Edit(() =>
             {
@@ -566,6 +590,7 @@ public class MainWindow : Window
     void RefreshLive()
     {
         foreach (var u in liveUpdates) u();
+        editor?.ShowLive();
         var live = Now.Slide; var next = Now.NextCue; var ann = Now.Announcement;
         foreach (var (p, i, item, frame) in thumbs)
         {
@@ -597,6 +622,7 @@ public class MainWindow : Window
     {
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control), shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (e.Key == Key.F1) { Now.Perform("clearAll"); e.Handled = true; return; }     // from anywhere, even a text box
+        if (editor?.Key(e) == true) { e.Handled = true; return; }
         if (Keyboard.FocusedElement is TextBoxBase) return;
         Action? a = (e.Key, ctrl, shift) switch
         {
@@ -606,6 +632,7 @@ public class MainWindow : Window
             (Key.Up, true, false) => () => Now.Perform("previousItem"),
             (Key.D1, true, false) => () => Now.SetShowScreens(!Now.ShowScreens),
             (Key.Z, true, false) => Lib.Undo,
+            (Key.Y, true, false) or (Key.Z, true, true) => Lib.Redo,
             (Key.N, true, true) => () => Dialogs.NewSong(this),
             (Key.B, true, true) => () => Dialogs.Scripture(this),
             _ => null,

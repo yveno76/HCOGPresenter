@@ -18,6 +18,7 @@ public class RGBA
     public RGBA(double r, double g, double b, double a = 1) { R = r; G = g; B = b; A = a; }
 
     static byte Byte(double v) => (byte)Math.Clamp(Math.Round(v * 255), 0, 255);
+    public static RGBA From(Color c) => new(c.R / 255.0, c.G / 255.0, c.B / 255.0, c.A / 255.0);
     [JsonIgnore] public Color Color => Color.FromArgb(Byte(A), Byte(R), Byte(G), Byte(B));
     [JsonIgnore] public SolidColorBrush Brush { get { var b = new SolidColorBrush(Color); b.Freeze(); return b; } }
     [JsonIgnore] public string HexString => $"#{Byte(R):X2}{Byte(G):X2}{Byte(B):X2}";
@@ -98,6 +99,7 @@ public class TextSpan : Rec
     public bool? Underline { get; set; }
     public bool? Strike { get; set; }
     public RGBA? Color { get; set; }
+    public RGBA? Highlight { get; set; }
     public double? Scale { get; set; }
     public string? Font { get; set; }
 }
@@ -166,6 +168,17 @@ public class SlideElement : Rec
     public bool FlipX { get; set; }
     public bool FlipY { get; set; }
     public List<TextSpan>? Spans { get; set; }
+    public bool Locked { get; set; }
+    public string Name { get; set; } = "";
+    public bool KeepsShape { get; set; }
+
+    [JsonIgnore] public string Title => Name != "" ? Name : Kind switch
+    {
+        "text" => Text.Trim() == "" ? "Text" : Text.Trim().Split('\n')[0],
+        "media" => Media?.Name ?? "Media",
+        "shape" => char.ToUpper(Shape[0]) + Shape[1..],
+        _ => "Picture",
+    };
 }
 
 public class Transition : Rec
