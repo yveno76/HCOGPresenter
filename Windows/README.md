@@ -62,6 +62,14 @@ Video and music playback and real display outputs need checking by hand.
 - MIDI and RossTalk control, an editor for triggers, the HTTP catalog and the presentation API
 - Following the band (Churchfront Tracks), and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
+- An arrangement builder (a song plays in the order of an arrangement it already has)
+- Adding, duplicating or removing screens, looks and themes (the ones that are there can be edited), and choosing the
+  usual slide and media transitions (each slide can have its own)
+- Choosing a presentation's type, such as announcements or a message, and each type's theme
+- Renaming, duplicating and deleting services, service folders, and collections
+- Trimming, cropping and flipping media
+- Slides from PDFs and folders of pictures, and library bundles to share
+- Show mode's view of every screen at once
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
 - An overlay editor, and macro steps that send MIDI
 - Chords, the band's playback and other screens on the stage display
