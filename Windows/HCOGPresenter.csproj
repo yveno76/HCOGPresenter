@@ -11,8 +11,12 @@
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <Version>0.1.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The installer puts .NET in a folder beside the app. Without that folder the PC's own is used. Only publishing uses these. -->
+    <AppHostDotNetSearch>AppRelative;EnvironmentVariable;Global</AppHostDotNetSearch>
+    <AppHostRelativeDotNet>dotnet</AppHostRelativeDotNet>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Setup\**" />
     <EmbeddedResource Include="remote.html" LogicalName="remote.html" />
     <EmbeddedResource Include="stage.html" LogicalName="stage.html" />
     <Content Include="..\Resources\Bibles\KJV.json" Link="Bibles\KJV.json" CopyToOutputDirectory="PreserveNewest" />

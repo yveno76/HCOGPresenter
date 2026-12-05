@@ -9,6 +9,12 @@ Needs Windows 10 or 11 and the [.NET 9 SDK](https://dotnet.microsoft.com/downloa
 
     dotnet run -c Release
 
+To put it on another PC, make the installer, one file that needs no internet, administrator or .NET there:
+
+    powershell -ExecutionPolicy Bypass -File Setup\make.ps1
+
+It is `Release\HCOG Presenter Setup.exe`. Add `-Test` to try it out in a temporary folder too.
+
 The library is in `Documents\HCOG Presenter`. Set `CUESCREENS_LIBRARY` to use another folder.
 No screen has an output at first: choose a display for each one under Screens.
 
