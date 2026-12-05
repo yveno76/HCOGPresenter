@@ -114,6 +114,7 @@ public static class SelfTest
         await Customize(folder, w);
         await Remote(folder);
         await Follow(folder);
+        await FollowComputer(folder);
         await Osc(folder);
         await PlainText();
         await SendText(folder);
@@ -918,6 +919,80 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(box, Ui.Ink);
         box.Measure(new(520, 1200)); box.Arrange(new(box.DesiredSize)); box.UpdateLayout();
         Save(box, 520, (int)box.ActualHeight, Path.Combine(folder, "osc.png"));
+    }
+
+    static async Task FollowComputer(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared; var follow = ComputerFollow.Shared;
+        live.Perform("clearAll");
+        Check("follow a computer: off at first", NetAccess.Shared.FollowAddress == "" && follow.Status == "Off");
+        Check("follow a computer: addresses", ComputerFollow.Address("http://192.168.1.5:57133/") is { Host: "192.168.1.5", Port: 57133 } && ComputerFollow.Address("media-pc") is { Port: 57133 } && ComputerFollow.Address("a b") == null && ComputerFollow.IsSelf(new("http://127.0.0.1:57133")));
+
+        // What this app's own remote answers, played back as if from another computer
+        var here = System.Net.IPAddress.Loopback;
+        string Answer(string path, string query = "") => System.Text.Encoding.UTF8.GetString(RemoteApi.Respond(new("GET", path, query == "" ? [] : new() { ["id"] = query }, [], "", here)).Body);
+        var song = lib.Presentations.First(p => p.Name == "Doxology");
+        var empty = Answer("/api/status");
+        live.Trigger(new(song.Id, 1)); var second = Answer("/api/status");
+        live.Trigger(new(song.Id, 2)); var third = Answer("/api/status");
+        var slides = Answer("/api/presentation", song.Id.ToString());
+        live.Perform("clearAll");
+        string now = second, password = "right one"; int wrong = 0; bool onlyGet = true;
+        var server = new System.Net.Sockets.TcpListener(here, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await server.AcceptTcpClientAsync();
+                    var s = c.GetStream();
+                    var buf = new byte[4096];
+                    var ask = System.Text.Encoding.ASCII.GetString(buf, 0, await s.ReadAsync(buf));
+                    onlyGet &= ask.StartsWith("GET ");
+                    bool ok = ask.Contains("X-Password: " + password + "\r\n");
+                    if (!ok) wrong++;
+                    var b = System.Text.Encoding.UTF8.GetBytes(!ok ? "{}" : ask.StartsWith("GET /api/status") ? now : slides);
+                    await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {(ok ? "200 OK" : "401 No")}\r\nContent-Length: {b.Length}\r\nConnection: close\r\n\r\n"));
+                    await s.WriteAsync(b);
+                }
+            }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException or IOException) { }
+        });
+        async Task<bool> Soon(Func<bool> yes) { for (int i = 0; i < 60 && !yes(); i++) await Task.Delay(50); return yes(); }
+        bool Up(int i) => live.Slide is { } s && s.PresentationID == song.Id && s.Index == i;
+
+        NetAccess.SaveFollow("127.0.0.1:" + port, "wrong one");
+        follow.Apply();
+        await Soon(() => follow.Status.Contains("password"));
+        await Task.Delay(800);
+        Check("follow a computer: a wrong password is tried once", wrong == 1 && live.Slide == null && follow.Status.Contains("didn't accept"));
+        NetAccess.SaveFollow("127.0.0.1:" + port, "right one");
+        NetAccess.Save(false, [], "");
+        NetAccess.Open(Path.Combine(folder, "access.json"));
+        Check("follow a computer: kept for this PC, the password encrypted", NetAccess.Shared.FollowPassword() == "right one" && !File.ReadAllText(Path.Combine(folder, "access.json")).Contains("right one"));
+        follow.Apply();
+        Check("follow a computer: the same slide goes up", await Soon(() => Up(1)));
+        now = third;
+        Check("follow a computer: it moves along", await Soon(() => Up(2)) && follow.Status.Contains("Doxology"));
+        var (form, _) = Dialogs.FollowForm();
+        var box = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = form, Width = 480 };
+        System.Windows.Documents.TextElement.SetForeground(box, Ui.Ink);
+        box.Measure(new(480, 900)); box.Arrange(new(box.DesiredSize)); box.UpdateLayout();
+        Save(box, 480, (int)box.ActualHeight, Path.Combine(folder, "follow-computer.png"));
+        now = empty;
+        Check("follow a computer: clearing there clears here", await Soon(() => live.Slide == null));
+        // Followers say so, and aren't followed
+        now = Answer("/api/status");
+        Check("follow a computer: never two that follow each other", now.Contains("\"following\":true") && await Soon(() => follow.Status.Contains("following another")));
+        NetAccess.SaveFollow("", "");
+        follow.Apply();
+        now = second;
+        await Task.Delay(600);
+        Check("follow a computer: off stops it, and it only ever read", live.Slide == null && follow.Status == "Off" && onlyGet);
+        server.Stop();
     }
 
     static async Task Follow(string folder)

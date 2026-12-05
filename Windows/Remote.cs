@@ -23,8 +23,15 @@ public class NetAccess
     [System.Text.Json.Serialization.JsonPropertyName("oscHosts")] public List<string> Equipment { get; set; } = [];
     /// Encrypted for this Windows account.
     public string Secret { get; set; } = "";
-    string password = "";
+    string password = "", followPassword = "";
     public string Password() => password;
+    /// Another computer running this app, whose slides this one shows. Empty is none.
+    public string FollowAddress { get; set; } = "";
+    public string FollowSecret { get; set; } = "";
+    public string FollowPassword() => followPassword;
+
+    static string Lock(string s) => s == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
+    static string Unlock(string s) => s == "" ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser));
 
     public static string DefaultFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HCOG Presenter", "access.json");
 
@@ -37,7 +44,7 @@ public class NetAccess
         {
             if (!File.Exists(file)) return;
             var a = Json.Read<NetAccess>(File.ReadAllText(file));
-            if (a.Secret != "") a.password = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(a.Secret), null, DataProtectionScope.CurrentUser));
+            a.password = Unlock(a.Secret); a.followPassword = Unlock(a.FollowSecret);
             Shared = a;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException or CryptographicException) { Store.Shared.Problems.Add($"The remote's settings could not be read, so other computers can't connect: {e.Message}"); }
@@ -45,8 +52,8 @@ public class NetAccess
 
     public static void Save(bool others, IEnumerable<string> hosts, string password)
     {
-        var a = new NetAccess { AllowOthers = others, AllowedHosts = [.. hosts], Equipment = Shared.Equipment, password = password };
-        if (password != "") a.Secret = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser));
+        var a = (NetAccess)Shared.MemberwiseClone();
+        (a.AllowOthers, a.AllowedHosts, a.password, a.Secret) = (others, [.. hosts], password, Lock(password));
         Keep(a);
     }
 
@@ -54,6 +61,13 @@ public class NetAccess
     {
         var a = (NetAccess)Shared.MemberwiseClone();
         a.Equipment = [.. hosts];
+        Keep(a);
+    }
+
+    public static void SaveFollow(string address, string password)
+    {
+        var a = (NetAccess)Shared.MemberwiseClone();
+        (a.FollowAddress, a.followPassword, a.FollowSecret) = (address, password, Lock(password));
         Keep(a);
     }
 
@@ -332,7 +346,7 @@ public static class RemoteApi
             look = Lib.CurrentLook.Name, lookID = Id(Lib.CurrentLook.Id), stageMessage = Now.StageMessage ?? "", message = Now.Message?.Text ?? "", logo = Now.Logo,
             announcement = Lib.Presentation(Now.Announcement?.PresentationID)?.Name ?? "", media = Now.Media?.Ref.Name ?? "", video = Now.VideoRemaining is { } left ? Live.Format(left) : "", props = Lib.Show.Props.Where(p => Now.Props.Contains(p.Id)).Select(p => p.Name),
             timers = Lib.Show.Timers.Select(t => new { id = Id(t.Id), name = t.Name, value = Live.Format(Now.TimerValue(t)), seconds = Now.TimerValue(t), running = Now.Timers.GetValueOrDefault(t.Id)?.Running ?? false }),
-            playlist = pl?.Name ?? "", playlistID = Id(pl?.Id), itemIndex = Now.Slide?.ItemIndex ?? Now.FocusItem ?? -1,
+            playlist = pl?.Name ?? "", playlistID = Id(pl?.Id), itemIndex = Now.Slide?.ItemIndex ?? Now.FocusItem ?? -1, following = NetAccess.Shared.FollowAddress != "",
         };
     }
 
@@ -340,7 +354,7 @@ public static class RemoteApi
     {
         id = Id(p.Id), name = p.Name, kind = p.Kind, modified = Unix(p.Modified), author = p.Ccli.Author,
         groups = p.Ordered().Select(s => s.Group).Distinct().Select(g => new { id = Id(g.Id), name = g.Name, color = g.Color.HexString }),
-        slides = p.Ordered().Select(s => new { index = s.Index, number = s.Index + 1, group = s.Group.Name, color = s.Group.Color.HexString, label = s.Slide.Label, text = s.Slide.PlainText, enabled = s.Slide.Enabled }),
+        slides = p.Ordered().Select(s => new { index = s.Index, number = s.Index + 1, group = s.Group.Name, slideInGroup = s.SlideIndex, color = s.Group.Color.HexString, label = s.Slide.Label, text = s.Slide.PlainText, enabled = s.Slide.Enabled }),
     };
 
     static object Item(PlaylistItem i, int n) => new

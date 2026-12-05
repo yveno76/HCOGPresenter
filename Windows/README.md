@@ -34,11 +34,14 @@ Mac app. Triggers set up in the Mac app for OSC and text work too.
 To send the other way, add a Send OSC or Send text step to a macro or a slide. Text goes over TCP, UDP or RossTalk. It can fire a lighting cue when a slide goes up.
 A Send a web request step does the same for anything controlled by a web address. Redirects aren't followed.
 
-## Follow ProPresenter
+## Follow ProPresenter or another computer
 
 ProPresenter can run the room while this app shows the same song and slide on other screens. Switch to Edit and choose
-Follow ProPresenter. The song must be in this library too, and Enable Network must be on in ProPresenter's settings. It
+Follow. The song must be in this library too, and Enable Network must be on in ProPresenter's settings. It
 is off at first, and only reads from ProPresenter.
+
+A second computer running this app can follow the first in the same way. It needs the first one's remote turned on, open
+to other computers, and its password. This is set for each PC and not in the library. The Mac app doesn't have it.
 
 ## Backups
 
@@ -57,7 +60,7 @@ Video and music playback and real display outputs need checking by hand.
 - Setup and Stream modes, streaming and recording
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
 - MIDI and RossTalk control, an editor for triggers, the HTTP catalog and the presentation API
-- Following the band, Director sync, and the Claude connector
+- Following the band (Churchfront Tracks), and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
 - An overlay editor, and macro steps that send MIDI

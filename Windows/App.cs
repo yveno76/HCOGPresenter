@@ -45,9 +45,10 @@ public class App : Application
             RemoteServer.Apply();
             Equipment.Apply();
             ProPresenterFollow.Shared.Apply();
+            ComputerFollow.Shared.Apply();
             Backups.Start();
         };
-        app.Exit += (_, _) => { RemoteServer.Stop(); Equipment.Stop(); ProPresenterFollow.Shared.Stop(); Store.Shared.Close(); };
+        app.Exit += (_, _) => { RemoteServer.Stop(); Equipment.Stop(); ProPresenterFollow.Shared.Stop(); ComputerFollow.Shared.Stop(); Store.Shared.Close(); };
         return app.Run();
     }
 }

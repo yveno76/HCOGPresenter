@@ -774,17 +774,18 @@ public class MainWindow : Window
         if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); part.Children.Add(edit); }
 
         // Slides that change by themselves are explained wherever the operator is working.
-        if (editing || Lib.Show.Control.ProPresenterFollow)
+        SlideFollow? leader = NetAccess.Shared.FollowAddress != "" ? ComputerFollow.Shared : Lib.Show.Control.ProPresenterFollow ? ProPresenterFollow.Shared : null;
+        if (editing || leader != null)
         {
-            Head("ProPresenter");
-            if (Lib.Show.Control.ProPresenterFollow)
+            Head("Follow");
+            if (leader != null)
             {
                 var status = Ui.Text("", 12, Ui.Muted);
                 status.TextWrapping = TextWrapping.Wrap; status.Margin = new(0, 0, 0, 6);
-                ProPresenterFollow.Show(status);
+                leader.Show(status);
                 part.Children.Add(status);
             }
-            var follow = Ui.Button("Follow ProPresenter…", () => Dialogs.Follow(this), "Show the same slide ProPresenter has up");
+            var follow = Ui.Button("Follow…", () => Dialogs.Follow(this), "Show the same slide as ProPresenter or another computer");
             follow.HorizontalAlignment = HorizontalAlignment.Left;
             part.Children.Add(follow);
         }

@@ -415,28 +415,50 @@ public static class Dialogs
     public static void Follow(Window owner)
     {
         var (body, save) = FollowForm();
-        Form(owner, "Follow ProPresenter", 480, body, "Save", save);
+        Form(owner, "Follow", 480, body, "Save", save);
     }
 
     public static (Panel Body, Func<string?> Save) FollowForm()
     {
         var c = Lib.Show.Control;
+        var net = NetAccess.Shared;
         var p = new StackPanel();
         TextBlock Wrapped(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 8, 0, 0) };
-        p.Children.Add(Wrapped("ProPresenter runs the room, and this app shows the same song and slide on its own screens, such as a stream or a stage display. The song must be in this library too. Nothing in ProPresenter is changed."));
-        var on = Check("Follow ProPresenter", c.ProPresenterFollow);
-        p.Children.Add(on);
-        var address = Add(p, "ProPresenter's address and port, such as 192.168.1.15:49464 (blank is this PC)", new TextBox { Text = c.ProPresenterFollowAddress });
-        p.Children.Add(Wrapped("In ProPresenter, turn on Enable Network in its Network settings. The port is there too."));
+        p.Children.Add(Wrapped("Something else runs the service, and this app shows the same song and slide on its own screens, such as a stream or a stage display. The song must be in this library too. Nothing on the other side is changed."));
+        var what = Add(p, "Follow", new ComboBox { ItemsSource = new[] { "Nothing", "ProPresenter", "Another computer running this app" }, SelectedIndex = net.FollowAddress != "" ? 2 : c.ProPresenterFollow ? 1 : 0 });
+        StackPanel pro = new(), other = new();
+        p.Children.Add(pro); p.Children.Add(other);
+        var address = Add(pro, "ProPresenter's address and port, such as 192.168.1.15:49464 (blank is this PC)", new TextBox { Text = c.ProPresenterFollowAddress });
+        pro.Children.Add(Wrapped("In ProPresenter, turn on Enable Network in its Network settings. The port is there too."));
+        var computer = Add(other, "The other computer's address, such as 192.168.1.5", new TextBox { Text = net.FollowAddress });
+        var password = Add(other, "Its remote password", new PasswordBox { Password = net.FollowPassword() });
+        other.Children.Add(Wrapped("On the other computer, open Remote, turn it on, let other computers connect and set a password. Its address is shown there."));
         var now = Wrapped("");
-        ProPresenterFollow.Show(now);
+        void Show()
+        {
+            pro.Visibility = what.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            other.Visibility = what.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            now.Visibility = what.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ((SlideFollow)(what.SelectedIndex == 2 ? ComputerFollow.Shared : ProPresenterFollow.Shared)).Show(now);
+        }
+        what.SelectionChanged += (_, _) => Show();
+        Show();
         p.Children.Add(now);
         return (p, () =>
         {
-            var a = address.Text.Trim();
-            if (a != "" && ProPresenterFollow.Address(a) == null) return "Write the address and port like 192.168.1.15:49464.";
-            Lib.EditShow(s => { s.Control.ProPresenterFollow = on.IsChecked == true; s.Control.ProPresenterFollowAddress = a; }, false);
+            string a = address.Text.Trim(), b = computer.Text.Trim(), pw = password.Password.Trim();
+            if (what.SelectedIndex == 1 && a != "" && ProPresenterFollow.Address(a) == null) return "Write the address and port like 192.168.1.15:49464.";
+            if (what.SelectedIndex == 2)
+            {
+                if (b == "" || ComputerFollow.Address(b) is not { } at) return "Write the other computer's address, such as 192.168.1.5.";
+                if (ComputerFollow.IsSelf(at)) return "That is this computer. Write the other one's address.";
+                if (pw.Any(ch => ch is < ' ' or > '~')) return "The password has only plain letters, numbers and symbols.";
+            }
+            try { if (what.SelectedIndex == 2) NetAccess.SaveFollow(b, pw); else NetAccess.SaveFollow("", ""); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return e.Message; }
+            Lib.EditShow(s => { s.Control.ProPresenterFollow = what.SelectedIndex == 1; s.Control.ProPresenterFollowAddress = a; }, false);
             ProPresenterFollow.Shared.Apply();
+            ComputerFollow.Shared.Apply();
             return null;
         });
     }
