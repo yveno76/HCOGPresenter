@@ -45,6 +45,11 @@ public class Planner : INotifyPropertyChanged
     }
 
     CancellationTokenSource? running;
+    /// When the planner's copy of ProPresenter was last looked at for new songs, and what came of it.
+    DateTime looked;
+    string brought = "";
+    readonly SemaphoreSlim copying = new(1, 1);
+    public static TimeSpan LookEvery = TimeSpan.FromMinutes(10);
     /// Makes every service again, for songs that have arrived since.
     bool again;
 
@@ -53,6 +58,7 @@ public class Planner : INotifyPropertyChanged
         Stop();
         if (Address(NetAccess.Shared.PlannerAddress) is not { } at || NetAccess.Shared.PlannerAddress == "") return;
         running = new();
+        (looked, brought) = (DateTime.MinValue, "");
         Say("Connecting to " + at.Host);
         _ = Run(at, NetAccess.Shared.PlannerKey(), running.Token);
     }
@@ -69,8 +75,14 @@ public class Planner : INotifyPropertyChanged
                 var a = JsonSerializer.Deserialize<Answer>(await Get(at, "presenter.php", key, ct), plain);
                 if (a?.Plans == null) throw new JsonException();
                 ct.ThrowIfCancellationRequested();
+                if (DateTime.UtcNow - looked > LookEvery)
+                {
+                    looked = DateTime.UtcNow;
+                    try { if (await BringSongs(at, key, ct) is > 0 and var n) brought = $" {n} {(n == 1 ? "song" : "songs")} came from the planner's copy of ProPresenter."; }
+                    catch (Exception e) when (!ct.IsCancellationRequested && (IsExpected(e) || e is FormatException)) { brought = " The planner's copy of ProPresenter couldn't be read: " + (e is IOException && e.InnerException == null ? e.Message : Why(e, at)); }
+                }
                 var later = Take(a);
-                Say($"Connected to {at.Host}. {a.Plans.Count} published {(a.Plans.Count == 1 ? "service" : "services")}." + (later ? " A change waits until its service or song is off the screens." : ""));
+                Say($"Connected to {at.Host}. {a.Plans.Count} published {(a.Plans.Count == 1 ? "service" : "services")}." + brought + (later ? " A change waits until its service or song is off the screens." : ""));
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
@@ -201,33 +213,79 @@ public class Planner : INotifyPropertyChanged
 
     // The church's ProPresenter songs
 
-    /// The planner keeps a copy of the ProPresenter library. This brings its songs and services in here.
+    static bool IsSong(Copy f) => f.P.StartsWith("Libraries/") && ProPresenter.Extensions.Contains(Path.GetExtension(f.P).ToLowerInvariant());
+    static async Task<List<Copy>> Listed(Uri at, string key, CancellationToken ct) =>
+        JsonSerializer.Deserialize<Copies>(await Get(at, "api.php?r=backup_list", key, ct), plain)?.Files ?? [];
+    static string Folder() => Path.Combine(Path.GetTempPath(), "HCOG Presenter restore " + Guid.NewGuid().ToString("N"));
+    static void Clear(string folder) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+
+    /// Writes the files into the folder, each where its path puts it and nowhere outside.
+    static async Task Fetch(Uri at, string key, IEnumerable<Copy> files, string folder, CancellationToken ct)
+    {
+        var list = files.ToList();
+        if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < list.Sum(f => f.N) + (50 << 20)) throw new IOException("There isn't enough free space on this PC.");
+        foreach (var f in list)
+        {
+            var to = Path.GetFullPath(Path.Combine(folder, f.P));
+            if (!to.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase) || f.P.Contains(':')) continue;
+            var data = await Get(at, "api.php?r=backup_get&sha=" + Uri.EscapeDataString(f.S), key, ct);
+            if (!Convert.ToHexString(SHA256.HashData(data)).Equals(f.S, StringComparison.OrdinalIgnoreCase)) throw new IOException($"{f.P} arrived damaged. Try again.");
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            await File.WriteAllBytesAsync(to, data, ct);
+        }
+    }
+
+    /// Brings in the songs of the planner's copy that this PC hasn't had yet, a few at a time. One already here by name
+    /// isn't doubled or changed, and one deleted here doesn't come back.
+    async Task<int> BringSongs(Uri at, string key, CancellationToken ct)
+    {
+        await copying.WaitAsync(ct);
+        try
+        {
+            var seen = NetAccess.Shared.PlannerCopied.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var files = (await Listed(at, key, ct)).Where(f => IsSong(f) && !seen.Contains(f.S)).ToList();
+            int added = 0;
+            for (int i = 0; i < files.Count; i += 100)
+            {
+                var some = files.Skip(i).Take(100).ToList();
+                if (files.Count > 100) Say($"Bringing in the songs of the planner's copy of ProPresenter: {i} of {files.Count}.");
+                var folder = Folder();
+                try
+                {
+                    await Fetch(at, key, some, folder, ct);
+                    ct.ThrowIfCancellationRequested();
+                    added += (await Importer.Run([folder])).Added.Count;
+                }
+                finally { Clear(folder); }
+                seen.UnionWith(some.Select(f => f.S));
+                NetAccess.SaveCopied(seen);
+            }
+            // Services that were waiting for these songs get them.
+            if (added > 0) again = true;
+            return added;
+        }
+        finally { copying.Release(); }
+    }
+
+    /// The planner keeps a copy of the ProPresenter library. This brings all its songs and services in here, deleted ones too.
     public async Task<Importer.Result> Restore()
     {
         if (Address(NetAccess.Shared.PlannerAddress) is not { } at) throw new IOException("Connect to the planner first.");
         var key = NetAccess.Shared.PlannerKey();
-        var folder = Path.Combine(Path.GetTempPath(), "HCOG Presenter restore " + Guid.NewGuid().ToString("N"));
+        var folder = Folder();
+        await copying.WaitAsync();
         try
         {
-            var all = JsonSerializer.Deserialize<Copies>(await Get(at, "api.php?r=backup_list", key, default), plain)?.Files ?? [];
-            var files = all.Where(f => f.P == "Playlists/Library" || f.P.StartsWith("Libraries/") && ProPresenter.Extensions.Contains(Path.GetExtension(f.P).ToLowerInvariant())).ToList();
+            var files = (await Listed(at, key, default)).Where(f => f.P == "Playlists/Library" || IsSong(f)).ToList();
             if (files.Count == 0) throw new IOException("The planner has no copy of a ProPresenter library.");
-            if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < files.Sum(f => f.N) + (50 << 20)) throw new IOException("There isn't enough free space on this PC.");
-            foreach (var f in files)
-            {
-                var to = Path.GetFullPath(Path.Combine(folder, f.P));
-                if (!to.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase) || f.P.Contains(':')) continue;
-                var data = await Get(at, "api.php?r=backup_get&sha=" + Uri.EscapeDataString(f.S), key, default);
-                if (!Convert.ToHexString(SHA256.HashData(data)).Equals(f.S, StringComparison.OrdinalIgnoreCase)) throw new IOException($"{f.P} arrived damaged. Try again.");
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                await File.WriteAllBytesAsync(to, data);
-            }
+            await Fetch(at, key, files, folder, default);
             var r = await Importer.Run([folder]);
+            NetAccess.SaveCopied(NetAccess.Shared.PlannerCopied.Concat(files.Where(IsSong).Select(f => f.S)));
             // Services that were waiting for these songs get them.
             again = true;
             return r;
         }
         catch (Exception e) when (IsExpected(e) && e is not IOException) { throw new IOException(Why(e, at), e); }
-        finally { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+        finally { Clear(folder); copying.Release(); }
     }
 }

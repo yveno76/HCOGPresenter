@@ -48,7 +48,10 @@ address and sync key. They are kept on that PC only, so the app stands alone eve
 ProPresenter can keep using it too. Readings come in as slides only in the King James Version or when the library has them;
 pictures, videos and PowerPoints come in as names.
 
-Once connected, Import can also bring in the copy the planner keeps of a ProPresenter library.
+Once connected, the songs of the copy the planner keeps of a ProPresenter library come over by themselves, and new ones
+every ten minutes. One already here by name is left as it is, and one deleted here doesn't come back. Import > From the
+planner's copy brings in all of it again, with its playlists. A song picked by name in the planner gets the planner's own
+words when the planner has a song of that name.
 
 ## Follow ProPresenter or another computer
 

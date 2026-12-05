@@ -35,6 +35,8 @@ public class NetAccess
     public string PlannerSecret { get; set; } = "";
     string plannerKey = "";
     public string PlannerKey() => plannerKey;
+    /// The files of the planner's copy of ProPresenter already brought in, so a song deleted here doesn't come back.
+    public List<string> PlannerCopied { get; set; } = [];
 
     static string Lock(string s) => s == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
     static string Unlock(string s) => s == "" ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser));
@@ -80,7 +82,15 @@ public class NetAccess
     public static void SavePlanner(string address, string key)
     {
         var a = (NetAccess)Shared.MemberwiseClone();
+        if (a.PlannerAddress != address) a.PlannerCopied = [];
         (a.PlannerAddress, a.plannerKey, a.PlannerSecret) = (address, key, Lock(key));
+        Keep(a);
+    }
+
+    public static void SaveCopied(IEnumerable<string> files)
+    {
+        var a = (NetAccess)Shared.MemberwiseClone();
+        a.PlannerCopied = [.. files.Distinct()];
         Keep(a);
     }
 

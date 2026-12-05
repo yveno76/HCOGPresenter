@@ -606,9 +606,12 @@ public static class SelfTest
         Playlist? Service() => lib.Show.Playlists.FirstOrDefault(p => p.Name == "2030-01-06 Sunday");
         Presentation? Hymn() => lib.Presentations.FirstOrDefault(p => p.Name == "12 Hill Hymn (Test)");
         Check("planner: a published service comes in, in order", Service() is { } sv && sv.Date == new DateTime(2030, 1, 6, 10, 0, 0)
-            && sv.Items.Select(i => i.Kind.Case).SequenceEqual(["header", "presentation", "presentation", "presentation", "placeholder", "placeholder"]) && sv.Items[0].Kind.Str() == "Worship · Ann");
+            && sv.Items.Select(i => i.Kind.Case).SequenceEqual(["header", "presentation", "presentation", "presentation", "placeholder", "presentation"]) && sv.Items[0].Kind.Str() == "Worship · Ann");
         Check("planner: its songs, the library's own, and scripture", Hymn() is { } h && h.Groups.Select(g => g.Name).SequenceEqual(["Verse 1", "Refrain"]) && h.Groups[0].Slides.Count == 2 && Service()!.Items[1].PresentationID == h.Id
             && lib.Presentation(Service()!.Items[2].PresentationID)?.Name == "Doxology" && lib.Presentation(Service()!.Items[3].PresentationID)?.Name.Replace("Psalms", "Psalm").StartsWith("Psalm 23:1") == true);
+        Presentation? FromCopy() => lib.Presentations.FirstOrDefault(p => p.Name == "From the copy");
+        Check("planner: the old library's songs come over by themselves", FromCopy() is { } fc && Service()!.Items[5].PresentationID == fc.Id && planner.Status.Contains("1 song came")
+            && NetAccess.Shared.PlannerCopied.SequenceEqual([sha]));
 
         // Changed here, then published again
         Hymn()!.Groups[0].Slides[0].Notes = "Slowly";
@@ -618,7 +621,7 @@ public static class SelfTest
         Check("planner: nothing changes until it is published again", Service()!.Items.Count == 7);
         await Again(Plans(2, 2, "New first line", string.Join(",", hymn, dox, copied)));
         Check("planner: then it does, and what was added here stays", Service()!.Items.Select(i => i.Kind.Case == "presentation" ? lib.Presentation(i.PresentationID)!.Name : i.Kind.Str())
-            .SequenceEqual(["12 Hill Hymn (Test)", "Added here", "Doxology", "From the copy - not in this library"]) && lib.Presentations.Count == count);
+            .SequenceEqual(["12 Hill Hymn (Test)", "Added here", "Doxology", "From the copy"]) && lib.Presentations.Count == count);
         Check("planner: new words keep the slide's notes", Hymn()!.Groups[0].Slides[0] is { Notes: "Slowly", PlainText: "New first line\nSecond line" });
         live.Trigger(new(Hymn()!.Id, 0, Service()!.Id, 0));
         await Again(Plans(3, 3, "Later line", dox));
@@ -627,9 +630,15 @@ public static class SelfTest
         await Again(Plans(4, 3, "Later line", string.Join(",", hymn, copied)));
         Check("planner: and does once it is off", Hymn()!.Groups[0].Slides[0].PlainText.StartsWith("Later") && Service()!.Items.Count == 3);
 
+        // A song deleted here stays deleted, until the whole copy is brought in again
+        lib.Delete(FromCopy()!);
+        Planner.LookEvery = TimeSpan.Zero;
+        await Again(Plans(4, 3, "Later line", string.Join(",", hymn, copied)));
+        Planner.LookEvery = TimeSpan.FromMinutes(10);
+        Check("planner: a song deleted here doesn't come back", FromCopy() == null);
         var r = await planner.Restore();
         await Again(now);
-        Check("restore: old ProPresenter songs come from the planner's copy", r.Added.SequenceEqual(["From the copy"]) && Service()!.Items[^1].PresentationID == lib.Presentations.First(p => p.Name == "From the copy").Id);
+        Check("restore: old ProPresenter songs come from the planner's copy", r.Added.SequenceEqual(["From the copy"]) && Service()!.Items[^1].PresentationID == FromCopy()?.Id);
         Check("restore: nothing is written elsewhere or left behind", !File.Exists(Path.Combine(Path.GetTempPath(), "planner-escaped.pro6")) && !File.Exists(Path.Combine(Path.GetTempPath(), "..", "planner-escaped.pro6")) && Directory.GetDirectories(Path.GetTempPath(), "HCOG Presenter restore*").Length == 0);
         // An old copy inside another folder, as on a backup drive
         var again = await Importer.Run([folder]);
