@@ -120,6 +120,7 @@ public static class SelfTest
         await SendText(folder);
         await Web(folder);
         await Imports(folder);
+        await PlannerWork(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
         import.Show();
@@ -552,6 +553,101 @@ public static class SelfTest
     static byte[] F(int field, string s) => F(field, System.Text.Encoding.UTF8.GetBytes(s));
     static byte[] N(int field, int v) => [.. V((ulong)field << 3), .. V((ulong)v)];
     static byte[] D(int field, double v) => [.. V((ulong)field << 3 | 1), .. BitConverter.GetBytes(v)];
+
+    static async Task PlannerWork(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared; var planner = Planner.Shared;
+        live.Perform("clearAll");
+        var had = lib.Presentations.Select(p => p.Id).ToHashSet();
+        Check("planner: off at first, and only encrypted", NetAccess.Shared.PlannerAddress == "" && planner.Status == "Off" && Planner.Address("http://service.example.org") == null
+            && Planner.Address("service.example.org/plan/")?.AbsoluteUri == "https://service.example.org/plan/");
+        const string key = "a-made-up-key-for-the-checks-1234";
+        string Plans(int req, int rev, string first, string items) => $$"""{"ok":true,"site":"Test","plans":[{"id":"p1","date":"2030-01-06","title":"Sunday","start":"10:00","req":{{req}},"items":[{{items}}]}],"songs":[{"id":7,"rev":{{rev}},"name":"12 Hill Hymn (Test)","groups":[{"name":"Verse 1","slides":[["{{first}}","Second line"],["Third line"]]},{"name":"Refrain","slides":[["Sing on"]]}]}]}""";
+        const string head = """{"t":"header","name":"Worship","who":"Ann","color":"#336699"}""", hymn = """{"t":"song","name":"12 Hill Hymn (Test)","songId":7}""", dox = """{"t":"song","name":"Doxology"}""",
+            psalm = """{"t":"reading","name":"","ref":"Ps 23:1","tr":"KJV"}""", other = """{"t":"reading","name":"","ref":"Jean 3:16","tr":"LSG"}""", copied = """{"t":"song","name":"From the copy"}""";
+        string now = Plans(1, 1, "First line", string.Join(",", head, hymn, dox, psalm, other, copied));
+        // A song in the planner's copy of a ProPresenter library, and one whose name would put it somewhere else
+        var old = File.ReadAllBytes(Path.Combine(folder, "workspace", "Libraries", "Songs", "Older.pro6"));
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(old)).ToLowerInvariant();
+        var copies = $$"""{"ok":true,"files":[{"p":"Libraries/Test/From the copy.pro6","s":"{{sha}}","n":{{old.Length}},"m":0},{"p":"Libraries/../../planner-escaped.pro6","s":"{{sha}}","n":1,"m":0},{"p":"Themes/x/Theme","s":"{{sha}}","n":1,"m":0}]}""";
+        bool onlyGet = true; int refused = 0;
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await server.AcceptTcpClientAsync();
+                    var s = c.GetStream();
+                    var buf = new byte[8192];
+                    var ask = System.Text.Encoding.ASCII.GetString(buf, 0, await s.ReadAsync(buf));
+                    onlyGet &= ask.StartsWith("GET ");
+                    bool ok = ask.Contains("Bearer " + key + "\r\n");
+                    if (!ok) refused++;
+                    var b = !ok ? "{}"u8.ToArray() : ask.Contains("backup_get") ? old : System.Text.Encoding.UTF8.GetBytes(ask.Contains("backup_list") ? copies : now);
+                    await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {(ok ? "200 OK" : "403 No")}\r\nContent-Length: {b.Length}\r\nConnection: close\r\n\r\n"));
+                    await s.WriteAsync(b);
+                }
+            }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException or IOException) { }
+        });
+        async Task<bool> Soon(Func<bool> yes) { for (int i = 0; i < 60 && !yes(); i++) await Task.Delay(50); return yes(); }
+        async Task Again(string s) { now = s; planner.Apply(); await Soon(() => planner.Status.StartsWith("Connected")); }
+
+        NetAccess.SavePlanner("http://127.0.0.1:" + port, "not-the-right-key-for-the-checks");
+        planner.Apply();
+        Check("planner: a wrong key is said", await Soon(() => planner.Status.Contains("refused")) && refused == 1);
+        NetAccess.SavePlanner("http://127.0.0.1:" + port, key);
+        Check("planner: the key isn't in the library or readable", !Json.Write(lib.Show).Contains(key) && !Json.Write(NetAccess.Shared).Contains(key));
+        await Again(now);
+        Playlist? Service() => lib.Show.Playlists.FirstOrDefault(p => p.Name == "2030-01-06 Sunday");
+        Presentation? Hymn() => lib.Presentations.FirstOrDefault(p => p.Name == "12 Hill Hymn (Test)");
+        Check("planner: a published service comes in, in order", Service() is { } sv && sv.Date == new DateTime(2030, 1, 6, 10, 0, 0)
+            && sv.Items.Select(i => i.Kind.Case).SequenceEqual(["header", "presentation", "presentation", "presentation", "placeholder", "placeholder"]) && sv.Items[0].Kind.Str() == "Worship · Ann");
+        Check("planner: its songs, the library's own, and scripture", Hymn() is { } h && h.Groups.Select(g => g.Name).SequenceEqual(["Verse 1", "Refrain"]) && h.Groups[0].Slides.Count == 2 && Service()!.Items[1].PresentationID == h.Id
+            && lib.Presentation(Service()!.Items[2].PresentationID)?.Name == "Doxology" && lib.Presentation(Service()!.Items[3].PresentationID)?.Name.Replace("Psalms", "Psalm").StartsWith("Psalm 23:1") == true);
+
+        // Changed here, then published again
+        Hymn()!.Groups[0].Slides[0].Notes = "Slowly";
+        lib.EditShow(s => Service()!.Items.Insert(2, new() { Kind = SwiftEnum.Of("header", "Added here") }));
+        int count = lib.Presentations.Count;
+        await Again(Plans(1, 1, "First line", dox));
+        Check("planner: nothing changes until it is published again", Service()!.Items.Count == 7);
+        await Again(Plans(2, 2, "New first line", string.Join(",", hymn, dox, copied)));
+        Check("planner: then it does, and what was added here stays", Service()!.Items.Select(i => i.Kind.Case == "presentation" ? lib.Presentation(i.PresentationID)!.Name : i.Kind.Str())
+            .SequenceEqual(["12 Hill Hymn (Test)", "Added here", "Doxology", "From the copy - not in this library"]) && lib.Presentations.Count == count);
+        Check("planner: new words keep the slide's notes", Hymn()!.Groups[0].Slides[0] is { Notes: "Slowly", PlainText: "New first line\nSecond line" });
+        live.Trigger(new(Hymn()!.Id, 0, Service()!.Id, 0));
+        await Again(Plans(3, 3, "Later line", dox));
+        Check("planner: nothing changes under a live slide", planner.Status.Contains("waits") && Service()!.Items.Count == 4 && Hymn()!.Groups[0].Slides[0].PlainText.StartsWith("New"));
+        live.Perform("clearAll");
+        await Again(Plans(4, 3, "Later line", string.Join(",", hymn, copied)));
+        Check("planner: and does once it is off", Hymn()!.Groups[0].Slides[0].PlainText.StartsWith("Later") && Service()!.Items.Count == 3);
+
+        var r = await planner.Restore();
+        await Again(now);
+        Check("restore: old ProPresenter songs come from the planner's copy", r.Added.SequenceEqual(["From the copy"]) && Service()!.Items[^1].PresentationID == lib.Presentations.First(p => p.Name == "From the copy").Id);
+        Check("restore: nothing is written elsewhere or left behind", !File.Exists(Path.Combine(Path.GetTempPath(), "planner-escaped.pro6")) && !File.Exists(Path.Combine(Path.GetTempPath(), "..", "planner-escaped.pro6")) && Directory.GetDirectories(Path.GetTempPath(), "HCOG Presenter restore*").Length == 0);
+        // An old copy inside another folder, as on a backup drive
+        var again = await Importer.Run([folder]);
+        Check("restore: services are found inside a backup folder", again.Playlists.Contains("Test service"));
+        lib.Undo();
+        Check("planner: is only read", onlyGet);
+        var (form, _) = Dialogs.PlannerForm();
+        var box = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = form, Width = 480 };
+        System.Windows.Documents.TextElement.SetForeground(box, Ui.Ink);
+        box.Measure(new(480, 900)); box.Arrange(new(box.DesiredSize)); box.UpdateLayout();
+        Save(box, 480, (int)box.ActualHeight, Path.Combine(folder, "planner.png"));
+        NetAccess.SavePlanner("", "");
+        planner.Apply();
+        server.Stop();
+        Check("planner: turns off", planner.Status == "Off");
+        foreach (var p in lib.Presentations.Where(p => !had.Contains(p.Id)).ToList()) lib.Delete(p);
+        lib.EditShow(s => s.Playlists.Remove(Service()!));
+    }
 
     static async Task Imports(string folder)
     {

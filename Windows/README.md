@@ -40,6 +40,16 @@ Mac app. Triggers set up in the Mac app for OSC and text work too.
 To send the other way, add a Send OSC or Send text step to a macro or a slide. Text goes over TCP, UDP or RossTalk. It can fire a lighting cue when a slide goes up.
 A Send a web request step does the same for anything controlled by a web address. Redirects aren't followed.
 
+## Connect a service planner
+
+A church with the HCOG service planner can have its published services appear here, with the songs written there. Put
+`presenter.php` next to the planner's `api.php`, then in Edit choose Connect under Service planner and give the planner's
+address and sync key. They are kept on that PC only, so the app stands alone everywhere else. The planner is only read, and
+ProPresenter can keep using it too. Readings come in as slides only in the King James Version or when the library has them;
+pictures, videos and PowerPoints come in as names.
+
+Once connected, Import can also bring in the copy the planner keeps of a ProPresenter library.
+
 ## Follow ProPresenter or another computer
 
 ProPresenter can run the room while this app shows the same song and slide on other screens. Switch to Edit and choose

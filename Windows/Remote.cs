@@ -30,6 +30,12 @@ public class NetAccess
     public string FollowSecret { get; set; } = "";
     public string FollowPassword() => followPassword;
 
+    /// The church's web planner. Empty is none.
+    public string PlannerAddress { get; set; } = "";
+    public string PlannerSecret { get; set; } = "";
+    string plannerKey = "";
+    public string PlannerKey() => plannerKey;
+
     static string Lock(string s) => s == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser));
     static string Unlock(string s) => s == "" ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(s), null, DataProtectionScope.CurrentUser));
 
@@ -44,7 +50,7 @@ public class NetAccess
         {
             if (!File.Exists(file)) return;
             var a = Json.Read<NetAccess>(File.ReadAllText(file));
-            a.password = Unlock(a.Secret); a.followPassword = Unlock(a.FollowSecret);
+            a.password = Unlock(a.Secret); a.followPassword = Unlock(a.FollowSecret); a.plannerKey = Unlock(a.PlannerSecret);
             Shared = a;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException or CryptographicException) { Store.Shared.Problems.Add($"The remote's settings could not be read, so other computers can't connect: {e.Message}"); }
@@ -68,6 +74,13 @@ public class NetAccess
     {
         var a = (NetAccess)Shared.MemberwiseClone();
         (a.FollowAddress, a.followPassword, a.FollowSecret) = (address, password, Lock(password));
+        Keep(a);
+    }
+
+    public static void SavePlanner(string address, string key)
+    {
+        var a = (NetAccess)Shared.MemberwiseClone();
+        (a.PlannerAddress, a.plannerKey, a.PlannerSecret) = (address, key, Lock(key));
         Keep(a);
     }
 

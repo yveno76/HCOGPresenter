@@ -791,6 +791,18 @@ public class MainWindow : Window
         }
 
         if (!editing) return;
+        Head("Service planner");
+        if (NetAccess.Shared.PlannerAddress != "")
+        {
+            var status = Ui.Text("", 12, Ui.Muted);
+            status.TextWrapping = TextWrapping.Wrap; status.Margin = new(0, 0, 0, 6);
+            Planner.Shared.Show(status);
+            part.Children.Add(status);
+        }
+        var planner = Ui.Button("Connect…", () => { Dialogs.Planner(this); BuildAll(); }, "Bring in the services published in your church's web planner");
+        planner.HorizontalAlignment = HorizontalAlignment.Left;
+        part.Children.Add(planner);
+
         Head("Library");
         var backups = Ui.Button("Backups…", () => Dialogs.Backups(this), "Put the slides and settings back to an earlier day");
         backups.HorizontalAlignment = HorizontalAlignment.Left;

@@ -162,13 +162,14 @@ public static class Dialogs
         var results = new StackPanel { Margin = new(0, 14, 0, 0) };
         var buttons = new WrapPanel();
         bool busy = false;
-        async void Run(params string[] paths)
+        void Run(params string[] paths) => Bring(() => Importer.Run(paths));
+        async void Bring(Func<Task<Importer.Result>> import)
         {
             busy = true; buttons.IsEnabled = false;
             results.Children.Clear();
             results.Children.Add(Wrapped("Reading the files…", Ui.Muted));
             Importer.Result? r = null; string? problem = null;
-            try { r = await Importer.Run(paths); }
+            try { r = await import(); }
             catch (Exception e) when (Importer.IsFileError(e)) { problem = e.Message; }
             results.Children.Clear();
             results.Children.Add(Wrapped(r?.Summary ?? $"Nothing was imported: {problem}", r == null ? Ui.Danger : null));
@@ -192,6 +193,8 @@ public static class Dialogs
             var d = new Microsoft.Win32.OpenFolderDialog();
             if (d.ShowDialog(w) == true) Run(d.FolderName);
         }));
+        if (NetAccess.Shared.PlannerAddress != "")
+            buttons.Children.Add(Ui.Button("From the planner's copy", () => Bring(CueScreens.Planner.Shared.Restore), "The ProPresenter library your service planner keeps a copy of. Its pictures and videos aren't in the copy."));
         var close = Ui.Button("Close", w.Close);
         close.IsCancel = true; close.HorizontalAlignment = HorizontalAlignment.Right; close.Margin = new(0, 14, 0, 0);
         w.Closing += (_, e) => e.Cancel = busy;
@@ -416,6 +419,39 @@ public static class Dialogs
     {
         var (body, save) = FollowForm();
         Form(owner, "Follow", 480, body, "Save", save);
+    }
+
+    public static void Planner(Window owner)
+    {
+        var (body, save) = PlannerForm();
+        Form(owner, "Service planner", 480, body, "Save", save);
+    }
+
+    public static (Panel Body, Func<string?> Save) PlannerForm()
+    {
+        var net = NetAccess.Shared;
+        var p = new StackPanel();
+        TextBlock Wrapped(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 8, 0, 0) };
+        p.Children.Add(Wrapped("Services published in your church's web planner appear here by themselves, with the songs written there. Nothing in the planner is changed. Leave this blank to use the app on its own."));
+        var address = Add(p, "The planner's address", new TextBox { Text = net.PlannerAddress });
+        var key = Add(p, "Its sync key", new PasswordBox { Password = net.PlannerKey() });
+        p.Children.Add(Wrapped("These are kept on this PC only, not in the library or its backups."));
+        var now = Wrapped("");
+        CueScreens.Planner.Shared.Show(now);
+        p.Children.Add(now);
+        return (p, () =>
+        {
+            string a = address.Text.Trim(), k = key.Password.Trim();
+            if (a != "")
+            {
+                if (CueScreens.Planner.Address(a) == null) return "Write the planner's address, such as service.example.org.";
+                if (k.Length < 24 || k.Any(ch => ch is <= ' ' or > '~')) return "The sync key is the one in the planner's config.php, with 24 or more characters.";
+            }
+            try { NetAccess.SavePlanner(a, a == "" ? "" : k); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return e.Message; }
+            CueScreens.Planner.Shared.Apply();
+            return null;
+        });
     }
 
     public static (Panel Body, Func<string?> Save) FollowForm()

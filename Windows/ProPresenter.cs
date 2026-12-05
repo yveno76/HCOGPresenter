@@ -360,7 +360,9 @@ public static class Importer
                 if (!Directory.Exists(p)) { files.Add(p); continue; }
                 files.AddRange(Directory.EnumerateFiles(p, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
                     .Where(f => ProPresenter.Extensions.Contains(Path.GetExtension(f).ToLowerInvariant())).Order());
-                try { lists.AddRange(ProPresenter.Playlists(p)); }
+                // An old copy may be inside another folder, such as a backup drive's.
+                var spaces = Directory.EnumerateDirectories(p, "Playlists", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }).Select(d => Path.GetDirectoryName(d)!).Order();
+                try { foreach (var s in spaces) lists.AddRange(ProPresenter.Playlists(s)); }
                 catch (Exception e) when (IsFileError(e)) { r.Problems.Add($"Playlists: {e.Message}"); }
             }
             // A playlist can hold presentations kept outside the folder.

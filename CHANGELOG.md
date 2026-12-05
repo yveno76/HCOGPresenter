@@ -8,6 +8,8 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 ### Added
 - Windows: a first version of the app, HCOG Presenter, in `Windows`. It reads and writes the same library format.
   `Windows/README.md` lists what it does not do yet.
+- Windows: services published in a church's own web planner come in by themselves, off until set up on that PC, and the
+  planner's copy of a ProPresenter library can be brought in.
 - Windows: an installer in one file, for PCs with no internet or .NET.
 - Windows: a slide editor. Drag, size, snap, align and layer text, shapes and pictures, type on the slide, format single
   words, reorder slides, edit a whole song as text, and undo and redo.

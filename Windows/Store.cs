@@ -210,6 +210,9 @@ public class Store
         Touched(p);
     }
 
+    /// One made or changed somewhere else, so it isn't a step the operator can undo.
+    public void Receive(Presentation p) => Replace(p);
+
     public void Add(Presentation p)
     {
         Presentations.Add(p);
