@@ -344,6 +344,39 @@ public static class Dialogs
         return (p, Read);
     }
 
+    public static SwiftEnum? Http(Window owner, SwiftEnum a)
+    {
+        var (body, read) = HttpForm(a);
+        SwiftEnum? made = null;
+        return Form(owner, "Send a web request", 480, body, "Save", () => { (made, var problem) = read(); return problem; }) ? made : null;
+    }
+
+    public static (Panel Body, Func<(SwiftEnum?, string?)> Read) HttpForm(SwiftEnum a)
+    {
+        var p = new StackPanel();
+        var url = Add(p, "Web address, from the equipment or service", new TextBox { Text = a.Str("url") });
+        string[] methods = [.. WebSender.Methods.Append(a.Str("method")).Where(m => m != "").Distinct()];
+        var method = Add(p, "Kind of request", new ComboBox { ItemsSource = methods, SelectedItem = a.Str("method") == "" ? "GET" : a.Str("method"), Width = 110, HorizontalAlignment = HorizontalAlignment.Left });
+        var more = new StackPanel();
+        var text = Add(more, "What to send (can be blank)", Lines(a.Str("body"), 90));
+        p.Children.Add(more);
+        void Show() => more.Visibility = Equals(method.SelectedItem, "GET") ? Visibility.Collapsed : Visibility.Visible;
+        method.SelectionChanged += (_, _) => Show();
+        Show();
+        (SwiftEnum?, string?) Read() => WebSender.Address(url.Text) == null ? (null, "Write the whole address, starting with http:// or https://.")
+            : (Steps.Http((string)method.SelectedItem, url.Text.Trim(), text.Text), null);
+        var said = new TextBlock { Foreground = Ui.Muted, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
+        var test = Ui.Button("Send it now", async () =>
+        {
+            var (step, problem) = Read();
+            said.Text = problem ?? "Sending…";
+            if (step != null) said.Text = (await WebSender.Send(step)).Said;
+        }, "Tries it for real");
+        test.HorizontalAlignment = HorizontalAlignment.Left; test.Margin = new(0, 12, 0, 0);
+        p.Children.Add(test); p.Children.Add(said);
+        return (p, Read);
+    }
+
     public static void Follow(Window owner)
     {
         var (body, save) = FollowForm();

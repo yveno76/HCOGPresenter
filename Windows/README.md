@@ -29,6 +29,7 @@ Turn on OSC under Remote. It is off at first. The address is the command: `/next
 heard only when its address is listed, which is stricter than the Mac app. OSC triggers set up in the Mac app work too.
 
 To send the other way, add a Send OSC step to a macro or a slide. It can fire a lighting cue when a slide goes up.
+A Send a web request step does the same for anything controlled by a web address. Redirects aren't followed.
 
 ## Follow ProPresenter
 
@@ -56,7 +57,7 @@ Video and music playback and real display outputs need checking by hand.
 - Following the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
-- An overlay editor, and macro steps that send MIDI, RossTalk, HTTP or plain text to other equipment
+- An overlay editor, and macro steps that send MIDI, RossTalk or plain text to other equipment
 - Chords, the band's playback and other screens on the stage display
 - Videos inside a slide and video theme backgrounds (a placeholder shows instead)
 - The sound mixer and choice of sound output, finding missing media, moving the library, and the changes list

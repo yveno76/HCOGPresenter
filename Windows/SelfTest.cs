@@ -115,6 +115,7 @@ public static class SelfTest
         await Remote(folder);
         await Follow(folder);
         await Osc(folder);
+        await Web(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
@@ -675,6 +676,51 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task Web(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        string answer = "200 OK";
+        async Task<string> Heard()
+        {
+            using var c = await server.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            var s = c.GetStream();
+            var all = ""; var buf = new byte[4096];
+            while (!all.Contains("\r\n\r\n") || all.Contains("Content-Length: 12") && !all.EndsWith('}'))
+            {
+                int n = await s.ReadAsync(buf).AsTask().WaitAsync(TimeSpan.FromSeconds(8));
+                if (n == 0) break;
+                all += System.Text.Encoding.UTF8.GetString(buf, 0, n);
+            }
+            await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {answer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            return all;
+        }
+        var step = Steps.Http("POST", $"http://127.0.0.1:{port}/lights?key=secret", "{\"scene\": 4}");
+        Check("web: a step reads well, and keeps its key to itself", Steps.Say(step) == $"Web request (POST) to http://127.0.0.1:{port}/lights" && Steps.Tag(step) == "Web" && Steps.HasDetails(step) && Json.Write(Json.Read<SwiftEnum>(Json.Write(step))) == Json.Write(step));
+        var heard = Heard();
+        live.Run([step]);
+        var got = await heard;
+        Check("web: a macro sends it", got.StartsWith("POST /lights?key=secret ") && got.Contains("application/json") && got.EndsWith("{\"scene\": 4}"));
+        answer = "500 Broken"; heard = Heard();
+        var bad = await WebSender.Send(step); await heard;
+        answer = $"302 Found\r\nLocation: http://127.0.0.1:{port}/elsewhere"; heard = Heard();
+        var moved = await WebSender.Send(step); await heard;
+        await Task.Delay(200);
+        Check("web: says how it went, and isn't sent on elsewhere", bad is (false, "It answered 500 Broken.") && moved.Ok && moved.Said.EndsWith("/elsewhere") && !server.Pending());
+        lib.EditShow(s => { s.Control.HttpEnabled = true; s.Control.HttpPort = port; }, false);
+        var back = await WebSender.Send(step); var named = await WebSender.Send(Steps.Http("GET", $"http://{Environment.MachineName}:{port}/", ""));
+        Check("web: never to itself", !back.Ok && !named.Ok && back.Said.Contains("come back") && named.Said.Contains("come back") && !server.Pending());
+        lib.EditShow(s => { s.Control.HttpEnabled = false; s.Control.HttpPort = 57133; }, false);
+        server.Stop();
+        Check("web: only web addresses", !(await WebSender.Send(Steps.Http("GET", "file:///c:/x", ""))).Ok && Dialogs.HttpForm(Steps.Http("GET", "http://", "")).Read().Item2 != null && Dialogs.HttpForm(step).Read() is ({ } same, null) && Json.Write(same) == Json.Write(step));
+        var ask = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = Dialogs.HttpForm(Steps.Http("POST", "http://192.168.1.40/scene", "{\"scene\": 4}")).Body, Width = 480 };
+        System.Windows.Documents.TextElement.SetForeground(ask, Ui.Ink);
+        ask.Measure(new(480, 900)); ask.Arrange(new(ask.DesiredSize)); ask.UpdateLayout();
+        Save(ask, 480, (int)ask.ActualHeight, Path.Combine(folder, "web-step.png"));
     }
 
     static async Task Osc(string folder)

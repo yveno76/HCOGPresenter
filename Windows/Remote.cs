@@ -78,6 +78,13 @@ public class NetAccess
         return AllowOthers && (AllowedHosts.Count == 0 || Lists(AllowedHosts, from));
     }
 
+    public static bool IsThisPC(Uri u)
+    {
+        var name = u.Host.Trim('[', ']');
+        return u.IsLoopback || IPAddress.TryParse(name, out var a) && (IPAddress.IsLoopback(Plain(a)) || a.Equals(IPAddress.Any) || Addresses().Contains(Plain(a).ToString()))
+            || name.Split('.')[0].Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// This PC's addresses on its networks, for typing into a phone.
     public static List<string> Addresses()
     {
