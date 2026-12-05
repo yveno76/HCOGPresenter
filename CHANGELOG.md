@@ -15,7 +15,7 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 - Windows: a macro editor, and steps that run when a slide goes live. Macros that keep starting each other are stopped.
 - Windows: a stage layout editor, and a choice of layout for each stage screen and look.
 - Windows: a daily backup of slides and settings, in the Mac app's format, and a way to restore one.
-- Windows: macros and slides can send web requests, and OSC to lighting and other equipment.
+- Windows: macros and slides can send web requests, and OSC, plain text and RossTalk to lighting and other equipment.
 - Windows: control by OSC, and by plain text over TCP and UDP, all off in a new library. Other devices are heard only when their address is listed.
 - Windows: follow ProPresenter's live slide, off in a new library.
 - Windows: a stage display for phones and tablets, at `/stage` on the web remote.

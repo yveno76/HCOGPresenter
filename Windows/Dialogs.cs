@@ -333,11 +333,46 @@ public static class Dialogs
             return (Steps.Osc(h, n, to, words.Text), null);
         }
         var said = new TextBlock { Foreground = Ui.Muted, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
-        var test = Ui.Button("Send it now", () =>
+        var test = Ui.Button("Send it now", async () =>
         {
             var (step, problem) = Read();
-            if (step != null) Live.Shared.Perform(step);
-            said.Text = problem ?? "Sent. OSC doesn't say whether it arrived, so check the equipment.";
+            said.Text = problem ?? "Sending…";
+            if (step != null) said.Text = (await Sender.Send(step)).Said;
+        }, "Tries it on the equipment");
+        test.HorizontalAlignment = HorizontalAlignment.Left; test.Margin = new(0, 12, 0, 0);
+        p.Children.Add(test); p.Children.Add(said);
+        return (p, Read);
+    }
+
+    public static SwiftEnum? SendText(Window owner, SwiftEnum a)
+    {
+        var (body, read) = TextForm(a);
+        SwiftEnum? made = null;
+        return Form(owner, "Send text", 440, body, "Save", () => { (made, var problem) = read(); return problem; }) ? made : null;
+    }
+
+    public static (Panel Body, Func<(SwiftEnum?, string?)> Read) TextForm(SwiftEnum a)
+    {
+        var p = new StackPanel();
+        string[] kinds = ["sendTCP", "sendUDP", "sendRossTalk"];
+        var kind = Add(p, "How the equipment listens", new ComboBox { ItemsSource = new[] { "Plain text (TCP)", "Plain text (UDP)", "RossTalk" }, SelectedIndex = Math.Max(0, Array.IndexOf(kinds, a.Case)) });
+        var host = Add(p, "Equipment's address, such as 192.168.1.30 (127.0.0.1 is this PC)", new TextBox { Text = a.Str("host") });
+        var port = Add(p, "Port it listens on", new TextBox { Text = a.Int("port").ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
+        kind.SelectionChanged += (_, _) => { if (kind.SelectedIndex == 2) port.Text = "7788"; };          // the port RossTalk always uses
+        var text = Add(p, "Command, from the equipment's manual", Lines(Steps.SentText(a), 60));
+        (SwiftEnum?, string?) Read()
+        {
+            var h = host.Text.Trim();
+            if (Uri.CheckHostName(h) == UriHostNameType.Unknown) return (null, "Write the equipment's address, such as 192.168.1.30.");
+            if (!int.TryParse(port.Text, out int n) || n is < 1 or > 65535) return (null, "The port is a number from 1 to 65535.");
+            return text.Text.Trim() == "" ? (null, "Write the command to send.") : (Steps.Text(kinds[kind.SelectedIndex], h, n, text.Text), null);
+        }
+        var said = new TextBlock { Foreground = Ui.Muted, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
+        var test = Ui.Button("Send it now", async () =>
+        {
+            var (step, problem) = Read();
+            said.Text = problem ?? "Sending…";
+            if (step != null) said.Text = (await Sender.Send(step)).Said;
         }, "Tries it on the equipment");
         test.HorizontalAlignment = HorizontalAlignment.Left; test.Margin = new(0, 12, 0, 0);
         p.Children.Add(test); p.Children.Add(said);

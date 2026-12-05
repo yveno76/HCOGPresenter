@@ -78,10 +78,10 @@ public class NetAccess
         return AllowOthers && (AllowedHosts.Count == 0 || Lists(AllowedHosts, from));
     }
 
-    public static bool IsThisPC(Uri u)
+    public static bool IsThisPC(string host)
     {
-        var name = u.Host.Trim('[', ']');
-        return u.IsLoopback || IPAddress.TryParse(name, out var a) && (IPAddress.IsLoopback(Plain(a)) || a.Equals(IPAddress.Any) || Addresses().Contains(Plain(a).ToString()))
+        var name = host.Trim('[', ']');
+        return name.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(name, out var a) && (IPAddress.IsLoopback(Plain(a)) || a.Equals(IPAddress.Any) || Addresses().Contains(Plain(a).ToString()))
             || name.Split('.')[0].Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
     }
 

@@ -116,6 +116,7 @@ public static class SelfTest
         await Follow(folder);
         await Osc(folder);
         await PlainText();
+        await SendText(folder);
         await Web(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -677,6 +678,42 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task SendText(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        async Task<string> Got(string answer = "")
+        {
+            using var c = await server.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (answer != "") await c.GetStream().WriteAsync(System.Text.Encoding.UTF8.GetBytes(answer));
+            return await new StreamReader(c.GetStream()).ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(8));
+        }
+        SwiftEnum T(string kind, string text, int? at = null) => Steps.Text(kind, "127.0.0.1", at ?? port, text);
+        live.Run([T("sendTCP", "one"), T("sendTCP", "two"), T("sendRossTalk", "GPI 3")]);
+        Check("send text: in order, a line each", await Got() == "one\r\n" && await Got() == "two\r\n" && await Got() == "GPI 3\r\n");
+        var heard = Got("OK then\r\nmore");
+        var sent = await Sender.Send(T("sendTCP", "hello")); await heard;
+        Check("send text: says what came back", sent is (true, "Sent. It answered: OK then"));
+        using (var desk = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+        {
+            live.Perform(T("sendUDP", "lights up", ((System.Net.IPEndPoint)desk.Client.LocalEndPoint!).Port));
+            Check("send text: over UDP", System.Text.Encoding.UTF8.GetString((await desk.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5))).Buffer) == "lights up");
+        }
+        lib.EditShow(s => { s.Control.TcpEnabled = true; s.Control.TcpPort = port; }, false);
+        Check("send text: never to itself", await Sender.Send(T("sendTCP", "macro x")) is (false, var why) && why.Contains("come back") && !server.Pending());
+        lib.EditShow(s => { s.Control.TcpEnabled = false; s.Control.TcpPort = 57130; }, false);
+        server.Stop();
+        Check("send text: says when nothing is there", !(await Sender.Send(T("sendTCP", "x"))).Ok && !(await Sender.Send(Steps.Text("sendTCP", "", 0, "x"))).Ok);
+        Check("send text: steps read well and are saved as the Mac app's", new[] { T("sendTCP", "a b"), T("sendUDP", "a b"), T("sendRossTalk", "GPI 1") }.All(a => Steps.HasDetails(a) && Steps.Tag(a) != "Mac only" && Steps.Say(a).StartsWith("Send \"")
+            && Dialogs.TextForm(a).Read() is ({ } same, null) && Json.Write(same) == Json.Write(a)) && T("sendRossTalk", "GPI 1").Str("command") == "GPI 1" && Dialogs.TextForm(T("sendTCP", " ")).Read().Item2 != null);
+        var ask = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = Dialogs.TextForm(Steps.Text("sendTCP", "192.168.1.30", 9000, "CUE 4 GO")).Body, Width = 440 };
+        System.Windows.Documents.TextElement.SetForeground(ask, Ui.Ink);
+        ask.Measure(new(440, 900)); ask.Arrange(new(ask.DesiredSize)); ask.UpdateLayout();
+        Save(ask, 440, (int)ask.ActualHeight, Path.Combine(folder, "text-step.png"));
     }
 
     static async Task PlainText()

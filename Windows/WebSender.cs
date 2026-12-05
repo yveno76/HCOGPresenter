@@ -31,7 +31,7 @@ public static class WebSender
         if (Address(a.Str("url")) is not { } to) return (false, "Not sent: that isn't a web address.");
         // A macro that asks this app's remote to run it would never end.
         var c = Store.Shared.Show.Control;
-        if (c.HttpEnabled && to.Port == c.HttpPort && NetAccess.IsThisPC(to)) return (false, "Not sent: it would come back to this app.");
+        if (c.HttpEnabled && to.Port == c.HttpPort && NetAccess.IsThisPC(to.Host)) return (false, "Not sent: it would come back to this app.");
         var method = a.Str("method").Trim().ToUpperInvariant();
         string body = a.Str("body"), start = body.TrimStart();
         try
