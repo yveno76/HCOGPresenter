@@ -490,6 +490,11 @@ public class ControlSettings : Rec
 {
     public bool HttpEnabled { get; set; }
     public int HttpPort { get; set; } = 57133;
+    /// Plain text commands.
+    public bool TcpEnabled { get; set; }
+    public int TcpPort { get; set; } = 57130;
+    public bool UdpEnabled { get; set; }
+    public int UdpPort { get; set; } = 57131;
     public bool OscEnabled { get; set; }
     public int OscPort { get; set; } = 57132;
     /// Put up the slide ProPresenter has up.

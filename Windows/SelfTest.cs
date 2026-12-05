@@ -115,6 +115,7 @@ public static class SelfTest
         await Remote(folder);
         await Follow(folder);
         await Osc(folder);
+        await PlainText();
         await Web(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
@@ -678,6 +679,63 @@ public static class SelfTest
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
     }
 
+    static async Task PlainText()
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        live.Perform("clearAll");
+        var song = lib.Presentations.First(p => p.Name == "Doxology");
+        bool Up(int i) => live.Slide is { } s && s.PresentationID == song.Id && s.Index == i;
+        Check("text: off in a new library", !lib.Show.Control.TcpEnabled && !lib.Show.Control.UdpEnabled && Json.Read<ControlSettings>("{}") is { TcpEnabled: false, UdpEnabled: false });
+        int tcp, udp;
+        using (var find = new System.Net.Sockets.UdpClient(0, System.Net.Sockets.AddressFamily.InterNetwork)) udp = ((System.Net.IPEndPoint)find.Client.LocalEndPoint!).Port;
+        var find2 = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        find2.Start(); tcp = ((System.Net.IPEndPoint)find2.LocalEndpoint).Port;
+        lib.EditShow(s => { s.Control.TcpEnabled = s.Control.UdpEnabled = true; s.Control.TcpPort = tcp; s.Control.UdpPort = udp; }, false);
+        Check("text: says when a port is taken", Equipment.Apply()?.Contains($"using port {tcp}") == true);
+        find2.Stop();
+        Check("text: starts", Equipment.Apply() == null);
+
+        // Returns what came back, and whether the other end hung up
+        async Task<(string Said, bool Closed)> Tell(System.Net.Sockets.NetworkStream s, string words, int answers)
+        {
+            await s.WriteAsync(System.Text.Encoding.UTF8.GetBytes(words));
+            var all = ""; var buf = new byte[1024];
+            try
+            {
+                while (all.Split('\n').Length <= answers)
+                {
+                    int n = await s.ReadAsync(buf).AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+                    if (n == 0) return (all, true);
+                    all += System.Text.Encoding.UTF8.GetString(buf, 0, n);
+                }
+            }
+            catch (IOException) { return (all, true); }
+            catch (TimeoutException) { }
+            return (all, false);
+        }
+        using var desk = new System.Net.Sockets.TcpClient("127.0.0.1", tcp);
+        Check("text: a command on each line, answered", await Tell(desk.GetStream(), "song Doxology\r\nnext\r\n\r\nmake coffee\n", 3) is ("OK\r\nOK\r\nERR unknown command\r\n", false) && Up(1));
+        Check("text: a line that comes in pieces", await Tell(desk.GetStream(), "prev", 0) is ("", false) && Up(1) && (await Tell(desk.GetStream(), "ious\n", 1)).Said == "OK\r\n" && Up(0));
+        using (var page = new System.Net.Sockets.TcpClient("127.0.0.1", tcp))
+            Check("text: a web page can't use it", await Tell(page.GetStream(), "POST / HTTP/1.1\r\nHost: x\r\n\r\nclear all\r\n", 1) is ("", true) && Up(0));
+        using (var odd = new System.Net.Sockets.TcpClient("127.0.0.1", tcp))
+            Check("text: nor anything that isn't text", await Tell(odd.GetStream(), "\0\nclear all\n", 1) is ("", true) && Up(0));
+        using var send = new System.Net.Sockets.UdpClient("127.0.0.1", udp);
+        send.Send(System.Text.Encoding.UTF8.GetBytes("next\nstage Over UDP\0"));
+        for (int i = 0; i < 40 && live.StageMessage == null; i++) await Task.Delay(50);
+        Check("text: several lines over UDP", Up(1) && live.StageMessage == "Over UDP");
+        var kept = lib.Show.Extra;
+        lib.Show.Extra = new(kept ?? []) { ["mappings"] = System.Text.Json.JsonDocument.Parse("""[{"trigger":{"text":{"_0":"Sermon time "}},"action":{"stageMessage":{"_0":"Mapped"}}}]""").RootElement };
+        Check("text: the Mac's own triggers", (await Tell(desk.GetStream(), "sermon TIME\n", 1)).Said == "OK\r\n" && live.StageMessage == "Mapped");
+        lib.Show.Extra = kept;
+        Equipment.TakeText("clear all"u8.ToArray(), System.Net.IPAddress.Parse("192.168.1.31"));
+        Check("text: equipment that isn't listed is refused", Up(1) && Equipment.Heard.StartsWith("Refused"));
+        lib.EditShow(s => { s.Control.TcpEnabled = s.Control.UdpEnabled = false; s.Control.TcpPort = 57130; s.Control.UdpPort = 57131; }, false);
+        Equipment.Apply();
+        Check("text: turning it off hangs up", (await Tell(desk.GetStream(), "", 1)).Closed && Up(1));
+        live.Perform("clearAll"); live.Perform("hideStageMessage");
+    }
+
     static async Task Web(string folder)
     {
         var lib = Store.Shared; var live = Live.Shared;
@@ -738,7 +796,7 @@ public static class SelfTest
             _ => Pad(address),
         };
         static byte[] Bundle(params byte[][] all) => [.. Pad("#bundle"), .. new byte[8], .. all.SelectMany(m => (byte[])[.. I(m.Length), .. m])];
-        Check("osc: off in a new library, and only this PC is heard", !lib.Show.Control.OscEnabled && NetAccess.Shared.OscHosts.Count == 0);
+        Check("osc: off in a new library, and only this PC is heard", !lib.Show.Control.OscEnabled && NetAccess.Shared.Equipment.Count == 0);
         var both = OscMessage.Read(Bundle(Msg("/slide", 3), Bundle(Msg("/stage", "Two minutes"))));
         Check("osc: bundles and arguments", both.Count == 2 && both[0] is { Address: "/slide", Args: [3] } && both[1].Args is ["Two minutes"]);
         bool safe = true;
@@ -754,10 +812,10 @@ public static class SelfTest
 
         var song = lib.Presentations.First(p => p.Name == "Doxology");
         var here = System.Net.IPAddress.Loopback; var desk = System.Net.IPAddress.Parse("192.168.1.30");
-        void From(System.Net.IPAddress a, string address, object? arg = null) => OscServer.Take(Msg(address, arg), a);
+        void From(System.Net.IPAddress a, string address, object? arg = null) => Equipment.TakeOsc(Msg(address, arg), a);
         bool Up(int i) => live.Slide is { } s && s.PresentationID == song.Id && s.Index == i;
         From(desk, "/song/Doxology");
-        Check("osc: equipment that isn't listed is refused", live.Slide == null && OscServer.Heard.StartsWith("Refused"));
+        Check("osc: equipment that isn't listed is refused", live.Slide == null && Equipment.Heard.StartsWith("Refused"));
         From(here, "/song/Doxology", 1f);
         Check("osc: a button's press isn't part of the name", Up(0));
         From(here, "/presenter/next", 1f); From(here, "/next", 0f);
@@ -765,7 +823,7 @@ public static class SelfTest
         From(here, "/slide", 1);
         Check("osc: a slide by number", Up(0));
         From(here, "/stage", "Two minutes"); From(here, "/no/such/thing");
-        Check("osc: words and nonsense", live.StageMessage == "Two minutes" && Up(0) && OscServer.Heard.EndsWith("not understood"));
+        Check("osc: words and nonsense", live.StageMessage == "Two minutes" && Up(0) && Equipment.Heard.EndsWith("not understood"));
         live.Perform("hideStageMessage");
         var kept = lib.Show.Extra;
         lib.Show.Extra = new(kept ?? []) { ["mappings"] = System.Text.Json.JsonDocument.Parse("""[{"trigger":{"osc":{"_0":"/go"}}},{"enabled":false,"trigger":{"osc":{"_0":"/go"}},"action":{"clearAll":{}}},{"trigger":{"osc":{"_0":"/go"}},"action":{"stageMessage":{"_0":"Mapped"}}}]""").RootElement };
@@ -797,21 +855,21 @@ public static class SelfTest
         }
 
         // Over the network
-        NetAccess.SaveOsc(["192.168.1.30"]);
+        NetAccess.SaveEquipment(["192.168.1.30"]);
         NetAccess.Save(false, [], "");
-        Check("osc: the list is kept on its own", NetAccess.Shared.AllowsOsc(desk) && !NetAccess.Shared.AllowsOsc(System.Net.IPAddress.Parse("192.168.1.31")) && !NetAccess.Shared.Allows(desk, here));
-        NetAccess.SaveOsc([]);
+        Check("osc: the list is kept on its own", NetAccess.Shared.AllowsEquipment(desk) && !NetAccess.Shared.AllowsEquipment(System.Net.IPAddress.Parse("192.168.1.31")) && !NetAccess.Shared.Allows(desk, here));
+        NetAccess.SaveEquipment([]);
         using var send = new System.Net.Sockets.UdpClient("127.0.0.1", 57132);
         int port;
         using (var find = new System.Net.Sockets.UdpClient(0, System.Net.Sockets.AddressFamily.InterNetwork)) port = ((System.Net.IPEndPoint)find.Client.LocalEndPoint!).Port;
         lib.EditShow(s => { s.Control.OscEnabled = true; s.Control.OscPort = port; }, false);
-        Check("osc: starts", OscServer.Apply() == null);
+        Check("osc: starts", Equipment.Apply() == null);
         send.Connect("127.0.0.1", port);
         send.Send(Msg("/next"));
         for (int i = 0; i < 40 && !Up(1); i++) await Task.Delay(50);
         Check("osc: heard over the network", Up(1));
         lib.EditShow(s => { s.Control.OscEnabled = false; s.Control.OscPort = 57132; }, false);
-        OscServer.Apply();
+        Equipment.Apply();
         send.Connect("127.0.0.1", port);
         try { send.Send(Msg("/next")); } catch (System.Net.Sockets.SocketException) { }
         await Task.Delay(300);

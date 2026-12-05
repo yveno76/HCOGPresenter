@@ -431,32 +431,48 @@ public static class Dialogs
         Show();
         p.Children.Add(Wrapped("Windows may ask whether to allow HCOG Presenter on your network the first time. Use this on a network you trust: the password isn't encrypted on its way."));
 
-        var head = Ui.Text("OSC, from lighting and sound equipment", 13);
+        var head = Ui.Text("Lighting, sound and other equipment", 13);
         head.FontWeight = FontWeights.Bold; head.Margin = new(0, 20, 0, 0);
         p.Children.Add(head);
-        p.Children.Add(Wrapped("The address is the command: /next, /clear/all, /look/Service, or /slide with a number."));
-        var osc = Check("Listen for OSC", c.OscEnabled);
-        p.Children.Add(osc);
-        var oscHosts = Add(p, "Equipment to listen to, such as 192.168.1.30 (blank is only this PC)", new TextBox { Text = string.Join(", ", net.OscHosts) });
-        var oscPort = Add(p, "OSC port (UDP)", new TextBox { Text = c.OscPort.ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
+        p.Children.Add(Wrapped("OSC addresses are commands: /next, /look/Service, or /slide with a number. Plain text is the same in words, one on each line: next, look Service, slide 3."));
+        var gearHosts = Add(p, "Equipment to listen to, such as 192.168.1.30 (blank is only this PC)", new TextBox { Text = string.Join(", ", net.Equipment) });
+        (string Name, CheckBox On, TextBox Port) Way(string name, bool isOn, int at)
+        {
+            var box = Check(name, isOn);
+            box.Width = 190; box.VerticalAlignment = VerticalAlignment.Center;
+            var number = new TextBox { Text = at.ToString(CultureInfo.InvariantCulture), Width = 90, Margin = new(0, 8, 0, 0), ToolTip = "The port it sends to" };
+            System.Windows.Automation.AutomationProperties.SetName(number, name + " port");
+            p.Children.Add(Ui.Row(box, number));
+            return (name, box, number);
+        }
+        var ways = new[] { Way("OSC (UDP), on port", c.OscEnabled, c.OscPort), Way("Plain text (TCP), on port", c.TcpEnabled, c.TcpPort), Way("Plain text (UDP), on port", c.UdpEnabled, c.UdpPort) };
         var heard = Wrapped("");
-        heard.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding { Path = new(typeof(OscServer).GetProperty(nameof(OscServer.Heard))), StringFormat = "Last heard: {0}" });
+        heard.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding { Path = new(typeof(Equipment).GetProperty(nameof(Equipment.Heard))), StringFormat = "Last heard: {0}" });
         p.Children.Add(heard);
         return (p, () =>
         {
-            if (!int.TryParse(oscPort.Text, out int udp) || udp is < 1024 or > 65535) return "The OSC port is a number from 1024 to 65535.";
-            var gear = oscHosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
+            var at = ways.Select(w => int.TryParse(w.Port.Text, out int x) && x is >= 1024 and <= 65535 ? x : 0).ToArray();
+            if (at.Contains(0)) return "Each port is a number from 1024 to 65535.";
+            if (at[0] == at[2]) return "OSC and plain text over UDP need different ports.";
+            var gear = gearHosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
             if (gear.FirstOrDefault(h => !System.Net.IPAddress.TryParse(h, out _)) is { } wrong) return $"\"{wrong}\" isn't an address.";
             if (!int.TryParse(port.Text, out int n) || n is < 1024 or > 65535) return "The port is a number from 1024 to 65535.";
             var pw = password.Password.Trim();
             if (pw.Any(ch => ch is < ' ' or > '~')) return "Use plain letters, numbers and symbols in the password.";
             if (others.IsChecked == true && pw.Length < 6) return "Set a password of 6 or more characters before other devices can connect.";
+            if (n == at[1]) return "The remote and plain text over TCP need different ports.";
             var list = hosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
             if (list.FirstOrDefault(h => !System.Net.IPAddress.TryParse(h, out _)) is { } bad) return $"\"{bad}\" isn't an address.";
-            try { NetAccess.Save(others.IsChecked == true, list, pw); NetAccess.SaveOsc(gear); }
+            try { NetAccess.Save(others.IsChecked == true, list, pw); NetAccess.SaveEquipment(gear); }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return e.Message; }
-            Lib.EditShow(s => { s.Control.HttpEnabled = on.IsChecked == true; s.Control.HttpPort = n; s.Control.OscEnabled = osc.IsChecked == true; s.Control.OscPort = udp; }, false);
-            var problems = new[] { RemoteServer.Apply(), OscServer.Apply() }.OfType<string>().ToList();
+            Lib.EditShow(s =>
+            {
+                var k = s.Control;
+                k.HttpEnabled = on.IsChecked == true; k.HttpPort = n;
+                (k.OscEnabled, k.TcpEnabled, k.UdpEnabled) = (ways[0].On.IsChecked == true, ways[1].On.IsChecked == true, ways[2].On.IsChecked == true);
+                (k.OscPort, k.TcpPort, k.UdpPort) = (at[0], at[1], at[2]);
+            }, false);
+            var problems = new[] { RemoteServer.Apply(), Equipment.Apply() }.OfType<string>().ToList();
             return problems.Count == 0 ? null : string.Join("\n", problems);
         });
     }

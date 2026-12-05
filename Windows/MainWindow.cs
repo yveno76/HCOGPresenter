@@ -256,7 +256,7 @@ public class MainWindow : Window
         clock.Margin = new(4, 0, 16, 0); clock.Width = 66;
         (clock.Parent as Panel)?.Children.Remove(clock);
         toolbar.Children.Add(Ui.Dock(Ui.Row(Gated("screensButton", Ui.Row(Ui.Button("Screens…", () => Dialogs.Screens(this), "Choose which display each screen uses, and what it shows"),
-            Ui.Button("Themes…", () => Dialogs.Themes(this)), Ui.Button("Remote…", () => Dialogs.Remote(this), "Control the slides from a phone, another computer or OSC equipment"))), Gated("outputsSwitch", outputs), clock), Dock.Right));
+            Ui.Button("Themes…", () => Dialogs.Themes(this)), Ui.Button("Remote…", () => Dialogs.Remote(this), "Control the slides from a phone, another computer or other equipment"))), Gated("outputsSwitch", outputs), clock), Dock.Right));
 
         var clear = Ui.Row(Ui.Button("Clear all", () => Now.Perform("clearAll"), "Everything off every screen (F1)"));
         var layers = Gated("layerClears", Ui.Row());

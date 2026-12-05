@@ -19,8 +19,8 @@ public class NetAccess
     public bool AllowOthers { get; set; }
     /// With AllowOthers, only these addresses; empty is any on the network.
     public List<string> AllowedHosts { get; set; } = [];
-    /// The only other devices heard over OSC, which has no password.
-    public List<string> OscHosts { get; set; } = [];
+    /// The only other devices heard over OSC and plain text, which have no password.
+    [System.Text.Json.Serialization.JsonPropertyName("oscHosts")] public List<string> Equipment { get; set; } = [];
     /// Encrypted for this Windows account.
     public string Secret { get; set; } = "";
     string password = "";
@@ -45,15 +45,15 @@ public class NetAccess
 
     public static void Save(bool others, IEnumerable<string> hosts, string password)
     {
-        var a = new NetAccess { AllowOthers = others, AllowedHosts = [.. hosts], OscHosts = Shared.OscHosts, password = password };
+        var a = new NetAccess { AllowOthers = others, AllowedHosts = [.. hosts], Equipment = Shared.Equipment, password = password };
         if (password != "") a.Secret = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser));
         Keep(a);
     }
 
-    public static void SaveOsc(IEnumerable<string> hosts)
+    public static void SaveEquipment(IEnumerable<string> hosts)
     {
         var a = (NetAccess)Shared.MemberwiseClone();
-        a.OscHosts = [.. hosts];
+        a.Equipment = [.. hosts];
         Keep(a);
     }
 
@@ -65,7 +65,7 @@ public class NetAccess
     }
 
     static bool Lists(List<string> hosts, IPAddress from) => hosts.Any(h => IPAddress.TryParse(h, out var a) && Plain(a).Equals(from));
-    public bool AllowsOsc(IPAddress from) => IPAddress.IsLoopback(Plain(from)) || Lists(OscHosts, Plain(from));
+    public bool AllowsEquipment(IPAddress from) => IPAddress.IsLoopback(Plain(from)) || Lists(Equipment, Plain(from));
 
     /// The same address however it is written: ::ffff:192.168.1.20%4 is 192.168.1.20.
     public static IPAddress Plain(IPAddress a) => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : new(a.GetAddressBytes());

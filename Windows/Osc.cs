@@ -4,7 +4,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using System.Windows;
 
 namespace CueScreens;
 
@@ -105,102 +104,6 @@ public record OscMessage(string Address, List<object?> Args)
         // A touch surface's button sends the decimal 1.0, which is a press and not part of a name.
         List<string> all = Args is [1f] && parts.Count > 1 ? [alone, with] : [with, alone];
         return [.. all.Concat(all.Select(s => s.Replace('_', ' '))).Distinct()];
-    }
-}
-
-/// Runs the slides from lighting desks, sound desks and button surfaces that send OSC over UDP. OSC has no password, so
-/// another device is heard only when its own address is listed.
-public static class OscServer
-{
-    static UdpClient? socket;
-    static readonly HashSet<string> refused = [];
-
-    /// The last thing that arrived, for setting it up.
-    public static string Heard { get; private set; } = "Nothing heard yet";
-    public static event EventHandler? HeardChanged;
-    static void Say(string s) { Heard = s; HeardChanged?.Invoke(null, EventArgs.Empty); }
-
-    /// Starts, restarts or stops it to match the settings. Returns why it couldn't start.
-    public static string? Apply()
-    {
-        Stop();
-        var c = Store.Shared.Show.Control;
-        if (!c.OscEnabled) return null;
-        if (c.OscPort is < 1 or > 65535) return $"{c.OscPort} isn't a port number.";
-        var s = new UdpClient(AddressFamily.InterNetwork) { ExclusiveAddressUse = true };
-        // With no device listed, nothing is open to the network at all.
-        try { s.Client.Bind(new IPEndPoint(NetAccess.Shared.OscHosts.Count > 0 ? IPAddress.Any : IPAddress.Loopback, c.OscPort)); }
-        catch (SocketException e)
-        {
-            s.Dispose();
-            var why = e.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Another app is using OSC port {c.OscPort}. Try another number." : $"OSC port {c.OscPort} can't be opened: {e.Message}";
-            Live.Shared.Log("OSC: " + why);
-            return why;
-        }
-        socket = s;
-        _ = Task.Run(() => Listen(s));
-        Live.Shared.Log($"OSC: listening on port {c.OscPort}");
-        return null;
-    }
-
-    public static void Stop() { socket?.Dispose(); socket = null; refused.Clear(); }
-
-    static async Task Listen(UdpClient s)
-    {
-        while (true)
-        {
-            UdpReceiveResult r;
-            try { r = await s.ReceiveAsync().ConfigureAwait(false); }
-            catch (SocketException) when (socket == s) { await Task.Delay(50).ConfigureAwait(false); continue; }
-            catch (Exception e) when (e is SocketException or ObjectDisposedException) { return; }
-            // One at a time, so a flood waits here and not in front of the operator's clicks.
-            try { await Application.Current.Dispatcher.InvokeAsync(() => { if (socket == s) Take(r.Buffer, r.RemoteEndPoint.Address); }); }
-            catch (Exception e) when (e is TaskCanceledException or NullReferenceException) { return; }      // the app is closing
-        }
-    }
-
-    public static void Take(byte[] data, IPAddress from)
-    {
-        if (!NetAccess.Shared.AllowsOsc(from))
-        {
-            if (refused.Count < 100 && refused.Add(from.ToString())) { Say($"Refused {from}, which isn't listed"); Live.Shared.Log("OSC: " + Heard); }
-            return;
-        }
-        foreach (var m in OscMessage.Read(data))
-        {
-            if (m.Released) continue;
-            bool done = false;
-            try { done = Do(m); }
-            catch (Exception e) { Live.Shared.Log("OSC: " + e); }                        // the screens stay up
-            Say($"{m.Address} from {from}" + (done ? "" : ": not understood"));
-            if (!done) Live.Shared.Log("OSC: unknown address " + m.Address);
-        }
-    }
-
-    /// An address the library gives its own action first, then the address as a text command.
-    static bool Do(OscMessage m)
-    {
-        var mine = Mapped(m.Address);
-        if (mine.Count == 0) mine = [.. m.Commands().Select(Commands.Parse).FirstOrDefault(a => a.Length > 0) ?? []];
-        foreach (var a in mine) Live.Shared.Perform(a);
-        return mine.Count > 0;
-    }
-
-    /// Triggers set up in the Mac app. One that can't be read is passed over.
-    static List<SwiftEnum> Mapped(string address)
-    {
-        var found = new List<SwiftEnum>();
-        if (Store.Shared.Show.Extra?.TryGetValue("mappings", out var all) != true || all.ValueKind != JsonValueKind.Array) return found;
-        foreach (var m in all.EnumerateArray())
-        {
-            try
-            {
-                if (m.TryGetProperty("enabled", out var on) && on.ValueKind == JsonValueKind.False) continue;
-                if (m.GetProperty("trigger").TryGetProperty("osc", out var t) && t.GetProperty("_0").GetString() == address) found.Add(Json.Read<SwiftEnum>(m.GetProperty("action").GetRawText()));
-            }
-            catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or JsonException) { }
-        }
-        return found;
     }
 }
 

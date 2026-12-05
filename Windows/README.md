@@ -24,9 +24,12 @@ screen on. The Mac app doesn't have this page.
 
 ## Control it from lighting and sound equipment
 
-Turn on OSC under Remote. It is off at first. The address is the command: `/next`, `/clear/all`, `/look/Service`,
-`/macro/Walk-in`, or `/slide` with a number. Use `_` or `%20` for a space. OSC has no password, so other equipment is
-heard only when its address is listed, which is stricter than the Mac app. OSC triggers set up in the Mac app work too.
+Turn on OSC or plain text under Remote. They are off at first. With OSC, the address is the command: `/next`, `/clear/all`, `/look/Service`,
+`/macro/Walk-in`, or `/slide` with a number. Use `_` or `%20` for a space. Plain text uses the same commands in
+words, one on each line: `next`, `look Service`, `slide 3`. Over TCP each is answered `OK` or `ERR unknown command`.
+
+None of these has a password, so other equipment is heard only when its address is listed, which is stricter than the
+Mac app. Triggers set up in the Mac app for OSC and text work too.
 
 To send the other way, add a Send OSC step to a macro or a slide. It can fire a lighting cue when a slide goes up.
 A Send a web request step does the same for anything controlled by a web address. Redirects aren't followed.
@@ -53,7 +56,7 @@ Video and music playback and real display outputs need checking by hand.
 
 - Setup and Stream modes, streaming and recording
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
-- MIDI, RossTalk and TCP/UDP control, an editor for triggers, the HTTP catalog and the presentation API
+- MIDI and RossTalk control, an editor for triggers, the HTTP catalog and the presentation API
 - Following the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
