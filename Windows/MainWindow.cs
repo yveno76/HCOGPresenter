@@ -63,6 +63,7 @@ public class MainWindow : Window
     readonly WrapPanel bin = new() { Margin = new(10, 4, 10, 8) };
     readonly DockPanel toolbar = new() { Background = Ui.Chrome, Height = 48 };
     readonly Border nextHost = new() { Background = Brushes.Black }, programHost = new() { Background = Brushes.Black, BorderThickness = new(1.5) };
+    Button update = null!;
     readonly TextBlock programText = Ui.Text("", 12, Ui.Muted), nextText = Ui.Text("", 12, Ui.Muted), clock = Ui.Text("", 13, Ui.Muted), status = Ui.Text("", 12, Ui.Warning);
     readonly ScrollViewer slideScroll;
     readonly List<(Guid Presentation, int Index, int? Item, Border Frame)> thumbs = [];
@@ -133,6 +134,16 @@ public class MainWindow : Window
         size.ValueChanged += (_, e) => { thumb = e.NewValue; foreach (var t in thumbs) SizeThumb(t.Frame); };
         var foot = new DockPanel { Background = Ui.Surface, Height = 30, LastChildFill = true };
         foot.Children.Add(Ui.Dock(size, Dock.Right));
+        update = Ui.Button("Update", () => _ = UpdateNow(), null, primary: true);
+        foot.Children.Add(Ui.Dock(update, Dock.Right));
+        update.Visibility = Visibility.Collapsed; update.Margin = new(0, 2, 10, 2);
+        Updates.Shared.Changed += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (Updates.Shared.Found is not { } o) { update.Visibility = Visibility.Collapsed; return; }
+            update.Content = $"Update to {o.Version}";
+            update.ToolTip = $"{App.Title} {o.Version} is ready ({o.Size >> 20} MB). This copy is {Updates.Mine}.";
+            update.Visibility = Visibility.Visible;
+        });
         status.Margin = new(12, 0, 0, 0);
         foot.Children.Add(status);
 
@@ -559,6 +570,30 @@ public class MainWindow : Window
                 t.Text = live ? $"{p.Name}  {Now.Slide!.Index + 1}/{count}" : p.Name;
             });
             strip.Children.Add(b);
+        }
+    }
+
+    /// Downloads the new version, then the installer replaces this copy while it is closed and opens the new one.
+    async Task UpdateNow()
+    {
+        if (Updates.Shared.Found is not { } o || !update.IsEnabled) return;
+        var notes = o.Notes.Trim() != "" ? $"\n\nWhat's new:\n{o.Notes.Trim()}" : "";
+        if (MessageBox.Show(this, $"{App.Title} {o.Version} is ready. This copy is {Updates.Mine}.{notes}\n\nUpdate now? {App.Title} closes, updates and opens again. Songs, services and settings stay as they are.",
+            App.Title, MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        if (Live.Shared.Slide != null && Outputs.AnyOpen && MessageBox.Show(this, "A slide is on screen. Update anyway and take the screens down?", App.Title, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        update.IsEnabled = false;
+        try
+        {
+            var setup = await Updates.Download(o, Updates.Folder, new Progress<int>(p => update.Content = $"Downloading {p}%"));
+            Updates.Install(setup);
+            Outputs.Stop(); Outputs.CloseAll();
+            Application.Current.Shutdown();
+        }
+        catch (Exception e) when (e is System.IO.IOException or System.Net.Http.HttpRequestException or TaskCanceledException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, e is System.Net.Http.HttpRequestException or TaskCanceledException ? "The update couldn't be downloaded. Check the internet and try again." : e.Message, App.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            update.Content = $"Update to {o.Version}";
+            update.IsEnabled = true;
         }
     }
 

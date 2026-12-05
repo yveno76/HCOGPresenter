@@ -121,6 +121,7 @@ public static class SelfTest
         await Web(folder);
         await Imports(folder);
         await PlannerWork(folder);
+        await UpdatesWork(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
         import.Show();
@@ -553,6 +554,64 @@ public static class SelfTest
     static byte[] F(int field, string s) => F(field, System.Text.Encoding.UTF8.GetBytes(s));
     static byte[] N(int field, int v) => [.. V((ulong)field << 3), .. V((ulong)v)];
     static byte[] D(int field, double v) => [.. V((ulong)field << 3 | 1), .. BitConverter.GetBytes(v)];
+
+    static async Task UpdatesWork(string folder)
+    {
+        var feed = new Uri("https://service.example.org/downloads/");
+        var setup = System.Text.Encoding.UTF8.GetBytes("a made-up installer for the checks");
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(setup)).ToLowerInvariant();
+        string List(string version, string file, string s, long n) => $$"""{"apps":{"servicesync":{"version":"99.0.0"},"presenter":{"name":"HCOG Presenter","version":"{{version}}","file":"{{file}}","sha256":"{{s}}","size":{{n}},"notes":"Better" """ + "}}}";
+        var mine = new Version(1, 2, 3);
+        var o = Updates.Read(List("1.3.0", "HCOG-Presenter-Setup-1.3.0.exe", sha, setup.Length), feed, mine);
+        Check("updates: a newer version is offered, from the same folder", o is { Notes: "Better" } && o.Version == new Version(1, 3, 0) && o.File.AbsoluteUri == "https://service.example.org/downloads/HCOG-Presenter-Setup-1.3.0.exe");
+        Check("updates: the same or an older version isn't", Updates.Read(List("1.2.3", "a.exe", sha, 1), feed, mine) == null && Updates.Read(List("1.1.9", "a.exe", sha, 1), feed, mine) == null);
+        Check("updates: a file somewhere else, or without its SHA-256, isn't", Updates.Read(List("2.0.0", "../x.exe", sha, 1), feed, mine) == null
+            && Updates.Read(List("2.0.0", "https://elsewhere.example/x.exe", sha, 1), feed, mine) == null && Updates.Read(List("2.0.0", "a.zip", sha, 1), feed, mine) == null
+            && Updates.Read(List("2.0.0", "a.exe", "", 1), feed, mine) == null && Updates.Read("not json", feed, mine) == null && Updates.Read("{}", feed, mine) == null);
+        Check("updates: the planner's server, else the church's", Updates.Feed("service.example.org/plan").AbsoluteUri == "https://service.example.org/plan/downloads/"
+            && Updates.Feed("").AbsoluteUri == Updates.DefaultFeed && Updates.Mine >= new Version(0, 2, 0) && !Updates.Installed);
+
+        // A small server with the list and the installer, one of them damaged
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        var here = new Uri($"http://127.0.0.1:{port}/downloads/");
+        string list = List("99.0.0", "Setup 99.exe", sha, setup.Length);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await server.AcceptTcpClientAsync();
+                    var s = c.GetStream();
+                    var buf = new byte[8192];
+                    var ask = System.Text.Encoding.ASCII.GetString(buf, 0, await s.ReadAsync(buf));
+                    var b = ask.StartsWith("GET /downloads/latest.json ") ? System.Text.Encoding.UTF8.GetBytes(list)
+                        : ask.StartsWith("GET /downloads/Setup%2099.exe ") ? setup : ask.StartsWith("GET /downloads/Bad.exe ") ? [.. setup.Take(setup.Length - 1), (byte)'?'] : null;
+                    await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {(b != null ? "200 OK" : "404 No")}\r\nContent-Length: {b?.Length ?? 0}\r\nConnection: close\r\n\r\n"));
+                    if (b != null) await s.WriteAsync(b);
+                }
+            }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException or IOException) { }
+        });
+        try
+        {
+            bool told = false;
+            Updates.Shared.Changed += () => told = true;
+            var found = await Updates.Shared.Look(here);
+            Check("updates: the list on the server is read", found?.Version == new Version(99, 0, 0) && Updates.Shared.Found == found && told);
+            var into = Path.Combine(folder, "update");
+            var got = await Updates.Download(found!, into);
+            Check("updates: the installer is downloaded and checked", File.ReadAllBytes(got).SequenceEqual(setup) && Path.GetFileName(got) == "Setup 99.exe" && !File.Exists(got + ".part"));
+            bool refused = false;
+            try { await Updates.Download(found! with { File = new Uri(here, "Bad.exe") }, into); } catch (IOException) { refused = true; }
+            Check("updates: a damaged download is refused", refused && !File.Exists(Path.Combine(into, "Bad.exe")));
+            list = "{}";
+            Check("updates: none when the list has none", await Updates.Shared.Look(here) == null && Updates.Shared.Found == null);
+        }
+        finally { server.Stop(); }
+    }
 
     static async Task PlannerWork(string folder)
     {

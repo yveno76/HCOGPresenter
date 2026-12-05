@@ -6,6 +6,8 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 ## Unreleased
 
 ### Added
+- Windows: HCOG Presenter offers its own updates from the planner server's downloads folder, and installs one
+  when asked, opening again afterwards. Version 0.2.0.
 - Windows: a first version of the app, HCOG Presenter, in `Windows`. It reads and writes the same library format.
   `Windows/README.md` lists what it does not do yet.
 - Windows: ProPresenter themes come over as themes, and a song keeps the pictures and colored boxes behind its words;

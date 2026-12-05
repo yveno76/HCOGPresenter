@@ -71,6 +71,17 @@ is off at first, and only reads from ProPresenter.
 A second computer running this app can follow the first in the same way. It needs the first one's remote turned on, open
 to other computers, and its password. This is set for each PC and not in the library. The Mac app doesn't have it.
 
+## Updates
+
+An installed copy looks for a new version a little after it opens, then every 6 hours, in the downloads folder of
+the church's planner server (`<planner>/downloads/latest.json`; without a planner, the church's own server). When
+one is there, an **Update to …** button appears at the bottom right. Pressing it downloads the installer, checks its
+size and SHA-256, closes the app, installs the new version and opens it again. Songs, services and settings stay.
+Nothing is downloaded until the button is pressed, and a copy run from a build folder never looks.
+
+New versions are put there with `scripts\publish-updates.ps1` in the hcog-ai-mix repo, after raising `<Version>` in
+`HCOGPresenter.csproj` and building with `Setup\make.ps1`.
+
 ## Backups
 
 Slides and settings are copied every day to `Backups` in the library, and the newest 30 copies are kept. Media is not

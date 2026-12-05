@@ -45,6 +45,8 @@ static class Setup
         try
         {
             if (args.Contains("/remove")) { Remove(quiet, args); return 0; }
+            int up = Array.IndexOf(args, "/update");
+            if (up >= 0) return Update(up + 1 < args.Length ? args[up + 1] : "");
             if (quiet) { Install(delegate { }); return 0; }
             Application.Run(Window());
             return 0;
@@ -140,6 +142,49 @@ static class Setup
             s.Save();
         }
         catch (Exception e) { if (!IsFile(e) && !(e is COMException)) throw; }
+    }
+
+    // Updating, started by the app: it has downloaded this installer and is closing.
+
+    static int Update(string pid)
+    {
+        int id;
+        if (int.TryParse(pid, out id))
+            try { using (var p = Process.GetProcessById(id)) p.WaitForExit(120000); }
+            catch (ArgumentException) { }                                                      // already closed
+        string wrong = null;
+        var f = new Form
+        {
+            Text = Name, AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(380, 90), Font = new Font("Segoe UI", 10),
+            FormBorderStyle = FormBorderStyle.FixedDialog, ControlBox = false, StartPosition = FormStartPosition.CenterScreen, BackColor = Color.White,
+        };
+        var bar = new ProgressBar { Location = new Point(20, 50), Size = new Size(340, 14) };
+        f.Controls.AddRange(new Control[] { new Label { Text = "Updating " + Name + "…", Location = new Point(18, 16), AutoSize = true }, bar });
+        f.Shown += delegate
+        {
+            var work = new Thread(() =>
+            {
+                // The app has just closed: Windows may hold its files a moment longer.
+                for (int i = 0; ; i++)
+                {
+                    try { Install(p => f.BeginInvoke((Action)(() => bar.Value = p))); break; }
+                    catch (Exception e)
+                    {
+                        if (IsFile(e) && i < 20) { Thread.Sleep(500); continue; }
+                        wrong = Why(e);
+                        break;
+                    }
+                }
+                f.BeginInvoke((Action)f.Close);
+            });
+            work.SetApartmentState(ApartmentState.STA);
+            work.Start();
+        };
+        Application.Run(f);
+        if (wrong != null) MessageBox.Show("The update didn't finish: " + wrong + "\n\nThe version you had is still there.", Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        string exe = Path.Combine(App, Exe);
+        if (File.Exists(exe)) Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = App, UseShellExecute = false });
+        return wrong == null ? 0 : 1;
     }
 
     // Removing

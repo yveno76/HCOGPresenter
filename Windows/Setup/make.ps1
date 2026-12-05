@@ -69,6 +69,19 @@ try {
         $checks = Start-Process $installed "--selftest `"$root\checks`"" -Wait -PassThru
         Assert-Ok "its own checks pass: $(Get-Content "$root\checks\report.txt" -Tail 1)" ($checks.ExitCode -eq 0)
 
+        # The app's own update: the installer waits for the app to close, installs and opens the new version.
+        $env:CUESCREENS_LIBRARY = "$root\Library"
+        $closing = Start-Process ping '-n 3 127.0.0.1' -WindowStyle Hidden -PassThru
+        Set-Content "$root\App\left over.txt" 'from an older version'
+        # Not -Wait: it would also wait for the app the installer opens.
+        $up = Start-Process $out "/quiet /root `"$root`" /update $($closing.Id)" -PassThru
+        Assert-Ok 'an update from the app waits for it to close' ($up.WaitForExit(120000) -and $up.ExitCode -eq 0 -and $closing.HasExited -and -not (Test-Path "$root\App\left over.txt"))
+        $again = $null
+        for ($i = 0; $i -lt 40 -and -not $again; $i++) { Start-Sleep -Milliseconds 250; $again = Get-Process HCOGPresenter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed } }
+        Assert-Ok 'and opens the new version' ($null -ne $again)
+        Remove-Item Env:CUESCREENS_LIBRARY
+        if ($again) { [void]$again.CloseMainWindow(); if (-not $again.WaitForExit(10000)) { $again.Kill() } }
+
         Set-Content "$root\App\left over.txt" 'from an older version'
         Assert-Ok 'it updates, leaving nothing old' ((Invoke-Setup $out) -eq 0 -and -not (Test-Path "$root\App\left over.txt") -and -not (Test-Path "$root\App.old"))
         [void](Invoke-Setup "$root\App\Uninstall.exe" '/remove')
