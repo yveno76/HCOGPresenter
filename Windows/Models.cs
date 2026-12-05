@@ -490,6 +490,8 @@ public class ControlSettings : Rec
 {
     public bool HttpEnabled { get; set; }
     public int HttpPort { get; set; } = 57133;
+    public bool OscEnabled { get; set; }
+    public int OscPort { get; set; } = 57132;
     /// Put up the slide ProPresenter has up.
     public bool ProPresenterFollow { get; set; }
     /// Its address and port on another computer; empty is this PC.

@@ -362,18 +362,34 @@ public static class Dialogs
         port.TextChanged += (_, _) => Show();
         Show();
         p.Children.Add(Wrapped("Windows may ask whether to allow HCOG Presenter on your network the first time. Use this on a network you trust: the password isn't encrypted on its way."));
+
+        var head = Ui.Text("OSC, from lighting and sound equipment", 13);
+        head.FontWeight = FontWeights.Bold; head.Margin = new(0, 20, 0, 0);
+        p.Children.Add(head);
+        p.Children.Add(Wrapped("The address is the command: /next, /clear/all, /look/Service, or /slide with a number."));
+        var osc = Check("Listen for OSC", c.OscEnabled);
+        p.Children.Add(osc);
+        var oscHosts = Add(p, "Equipment to listen to, such as 192.168.1.30 (blank is only this PC)", new TextBox { Text = string.Join(", ", net.OscHosts) });
+        var oscPort = Add(p, "OSC port (UDP)", new TextBox { Text = c.OscPort.ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
+        var heard = Wrapped("");
+        heard.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding { Path = new(typeof(OscServer).GetProperty(nameof(OscServer.Heard))), StringFormat = "Last heard: {0}" });
+        p.Children.Add(heard);
         return (p, () =>
         {
+            if (!int.TryParse(oscPort.Text, out int udp) || udp is < 1024 or > 65535) return "The OSC port is a number from 1024 to 65535.";
+            var gear = oscHosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
+            if (gear.FirstOrDefault(h => !System.Net.IPAddress.TryParse(h, out _)) is { } wrong) return $"\"{wrong}\" isn't an address.";
             if (!int.TryParse(port.Text, out int n) || n is < 1024 or > 65535) return "The port is a number from 1024 to 65535.";
             var pw = password.Password.Trim();
             if (pw.Any(ch => ch is < ' ' or > '~')) return "Use plain letters, numbers and symbols in the password.";
             if (others.IsChecked == true && pw.Length < 6) return "Set a password of 6 or more characters before other devices can connect.";
             var list = hosts.Text.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries);
             if (list.FirstOrDefault(h => !System.Net.IPAddress.TryParse(h, out _)) is { } bad) return $"\"{bad}\" isn't an address.";
-            try { NetAccess.Save(others.IsChecked == true, list, pw); }
+            try { NetAccess.Save(others.IsChecked == true, list, pw); NetAccess.SaveOsc(gear); }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return e.Message; }
-            Lib.EditShow(s => { s.Control.HttpEnabled = on.IsChecked == true; s.Control.HttpPort = n; }, false);
-            return RemoteServer.Apply();
+            Lib.EditShow(s => { s.Control.HttpEnabled = on.IsChecked == true; s.Control.HttpPort = n; s.Control.OscEnabled = osc.IsChecked == true; s.Control.OscPort = udp; }, false);
+            var problems = new[] { RemoteServer.Apply(), OscServer.Apply() }.OfType<string>().ToList();
+            return problems.Count == 0 ? null : string.Join("\n", problems);
         });
     }
 

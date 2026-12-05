@@ -22,6 +22,12 @@ and next, the section, notes, running timers, the time and stage messages, as la
 buttons, but it uses the remote's password, so anyone who has that can also open the remote. Set the phone to keep its
 screen on. The Mac app doesn't have this page.
 
+## Control it from lighting and sound equipment
+
+Turn on OSC under Remote. It is off at first. The address is the command: `/next`, `/clear/all`, `/look/Service`,
+`/macro/Walk-in`, or `/slide` with a number. Use `_` or `%20` for a space. OSC has no password, so other equipment is
+heard only when its address is listed, which is stricter than the Mac app. OSC triggers set up in the Mac app work too.
+
 ## Follow ProPresenter
 
 ProPresenter can run the room while this app shows the same song and slide on other screens. Switch to Edit and choose
@@ -44,7 +50,7 @@ Video and music playback and real display outputs need checking by hand.
 
 - Setup and Stream modes, streaming and recording
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
-- MIDI, OSC, RossTalk and TCP/UDP control, text command mappings, the HTTP catalog and the presentation API
+- MIDI, RossTalk and TCP/UDP control, an editor for triggers, the HTTP catalog and the presentation API
 - Following the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center

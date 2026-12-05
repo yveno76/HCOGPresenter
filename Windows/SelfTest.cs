@@ -114,6 +114,7 @@ public static class SelfTest
         await Customize(folder, w);
         await Remote(folder);
         await Follow(folder);
+        await Osc(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
@@ -674,6 +675,86 @@ public static class SelfTest
         System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.Measure(new(520, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
+    }
+
+    static async Task Osc(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared;
+        live.Perform("clearAll");
+        // A message as equipment sends it
+        static byte[] Pad(string s) => [.. System.Text.Encoding.UTF8.GetBytes(s), .. new byte[4 - System.Text.Encoding.UTF8.GetByteCount(s) % 4]];
+        static byte[] I(int n) => [(byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n];
+        static byte[] Msg(string address, object? arg = null) => arg switch
+        {
+            int n => [.. Pad(address), .. Pad(",i"), .. I(n)],
+            float f => [.. Pad(address), .. Pad(",f"), .. I(BitConverter.SingleToInt32Bits(f))],
+            string s => [.. Pad(address), .. Pad(",s"), .. Pad(s)],
+            _ => Pad(address),
+        };
+        static byte[] Bundle(params byte[][] all) => [.. Pad("#bundle"), .. new byte[8], .. all.SelectMany(m => (byte[])[.. I(m.Length), .. m])];
+        Check("osc: off in a new library, and only this PC is heard", !lib.Show.Control.OscEnabled && NetAccess.Shared.OscHosts.Count == 0);
+        var both = OscMessage.Read(Bundle(Msg("/slide", 3), Bundle(Msg("/stage", "Two minutes"))));
+        Check("osc: bundles and arguments", both.Count == 2 && both[0] is { Address: "/slide", Args: [3] } && both[1].Args is ["Two minutes"]);
+        bool safe = true;
+        var chance = new Random(1);
+        foreach (var good in new[] { Msg("/slide", 3), Msg("/a", "words"), Bundle(Msg("/x", 1f), Msg("/y")), [.. Pad("/b"), .. Pad(",bhdTFNIcs"), .. I(int.MaxValue)] })
+            for (int n = 0; n < 3000 && safe; n++)
+            {
+                var b = good[..chance.Next(good.Length + 1)];
+                for (int k = chance.Next(4); k > 0 && b.Length > 0; k--) b[chance.Next(b.Length)] = (byte)chance.Next(256);
+                try { foreach (var m in OscMessage.Read(b)) m.Commands(); } catch (Exception e) { safe = false; live.Log(e.ToString()); }
+            }
+        Check("osc: damaged messages are harmless", safe);
+
+        var song = lib.Presentations.First(p => p.Name == "Doxology");
+        var here = System.Net.IPAddress.Loopback; var desk = System.Net.IPAddress.Parse("192.168.1.30");
+        void From(System.Net.IPAddress a, string address, object? arg = null) => OscServer.Take(Msg(address, arg), a);
+        bool Up(int i) => live.Slide is { } s && s.PresentationID == song.Id && s.Index == i;
+        From(desk, "/song/Doxology");
+        Check("osc: equipment that isn't listed is refused", live.Slide == null && OscServer.Heard.StartsWith("Refused"));
+        From(here, "/song/Doxology", 1f);
+        Check("osc: a button's press isn't part of the name", Up(0));
+        From(here, "/presenter/next", 1f); From(here, "/next", 0f);
+        Check("osc: next once for a press and its release", Up(1));
+        From(here, "/slide", 1);
+        Check("osc: a slide by number", Up(0));
+        From(here, "/stage", "Two minutes"); From(here, "/no/such/thing");
+        Check("osc: words and nonsense", live.StageMessage == "Two minutes" && Up(0) && OscServer.Heard.EndsWith("not understood"));
+        live.Perform("hideStageMessage");
+        var kept = lib.Show.Extra;
+        lib.Show.Extra = new(kept ?? []) { ["mappings"] = System.Text.Json.JsonDocument.Parse("""[{"trigger":{"osc":{"_0":"/go"}}},{"enabled":false,"trigger":{"osc":{"_0":"/go"}},"action":{"clearAll":{}}},{"trigger":{"osc":{"_0":"/go"}},"action":{"stageMessage":{"_0":"Mapped"}}}]""").RootElement };
+        From(here, "/go");
+        Check("osc: the Mac's own triggers come first", live.StageMessage == "Mapped" && Up(0));
+        lib.Show.Extra = kept;
+        live.Perform("hideStageMessage");
+
+        // Over the network
+        NetAccess.SaveOsc(["192.168.1.30"]);
+        NetAccess.Save(false, [], "");
+        Check("osc: the list is kept on its own", NetAccess.Shared.AllowsOsc(desk) && !NetAccess.Shared.AllowsOsc(System.Net.IPAddress.Parse("192.168.1.31")) && !NetAccess.Shared.Allows(desk, here));
+        NetAccess.SaveOsc([]);
+        using var send = new System.Net.Sockets.UdpClient("127.0.0.1", 57132);
+        int port;
+        using (var find = new System.Net.Sockets.UdpClient(0, System.Net.Sockets.AddressFamily.InterNetwork)) port = ((System.Net.IPEndPoint)find.Client.LocalEndPoint!).Port;
+        lib.EditShow(s => { s.Control.OscEnabled = true; s.Control.OscPort = port; }, false);
+        Check("osc: starts", OscServer.Apply() == null);
+        send.Connect("127.0.0.1", port);
+        send.Send(Msg("/next"));
+        for (int i = 0; i < 40 && !Up(1); i++) await Task.Delay(50);
+        Check("osc: heard over the network", Up(1));
+        lib.EditShow(s => { s.Control.OscEnabled = false; s.Control.OscPort = 57132; }, false);
+        OscServer.Apply();
+        send.Connect("127.0.0.1", port);
+        try { send.Send(Msg("/next")); } catch (System.Net.Sockets.SocketException) { }
+        await Task.Delay(300);
+        Check("osc: stops when turned off", Up(1));
+        live.Perform("clearAll");
+
+        var (form, _) = Dialogs.RemoteForm();
+        var box = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = form, Width = 520 };
+        System.Windows.Documents.TextElement.SetForeground(box, Ui.Ink);
+        box.Measure(new(520, 1200)); box.Arrange(new(box.DesiredSize)); box.UpdateLayout();
+        Save(box, 520, (int)box.ActualHeight, Path.Combine(folder, "osc.png"));
     }
 
     static async Task Follow(string folder)
