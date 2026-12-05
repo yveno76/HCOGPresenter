@@ -293,6 +293,7 @@ public class Live
             case "stopAudio": StopAudio(); break;
             case "playAudioPlaylist": PlayMusic(a.Id()); break;
             case "nextTrack": if (MusicPlaylist != null) { misses = 0; NextTrack(); } break;
+            case "sendOSC": OscSender.Send(a); break;
             case "wait": break;                         // only means something inside Run
             default: Log($"\"{a.Case}\" isn't available on Windows yet"); break;
         }

@@ -728,6 +728,28 @@ public static class SelfTest
         lib.Show.Extra = kept;
         live.Perform("hideStageMessage");
 
+        // Sending, from a macro
+        using (var desk2 = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(here, 0)))
+        {
+            int to = ((System.Net.IPEndPoint)desk2.Client.LocalEndPoint!).Port;
+            var step = Steps.Osc("127.0.0.1", to, "/cue/go", "7 0.5 \"House lights\" -x");
+            Check("osc: a step is saved as the Mac app's", Json.Write(step).Replace(" ", "").Replace("\n", "").Replace("\r", "").Contains("\"args\":[\"7\",\"0.5\",\"Houselights\",\"-x\"]") && Steps.Words(step) == "7 0.5 \"House lights\" -x" && Steps.Say(step) == $"Send /cue/go 7 0.5 \"House lights\" -x to 127.0.0.1:{to}" && Steps.HasDetails(step));
+            live.Run([step, Steps.Osc("localhost", to, "/second", "")]);
+            async Task<OscMessage?> Got() { try { return OscMessage.Read((await desk2.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5))).Buffer).FirstOrDefault(); } catch (TimeoutException) { return null; } }
+            Check("osc: a macro sends it", await Got() is { Address: "/cue/go", Args: [7, 0.5f, "House lights", "-x"] });
+            Check("osc: to a name too", await Got() is { Address: "/second", Args: [] });
+            lib.EditShow(s => { s.Control.OscEnabled = true; s.Control.OscPort = to; }, false);
+            live.Perform(step);
+            Check("osc: never to itself", desk2.Available == 0 && live.Activity.Any(a => a.Contains("come back to this app")));
+            lib.EditShow(s => { s.Control.OscEnabled = false; s.Control.OscPort = 57132; }, false);
+            live.Perform(Steps.Osc("", 0, "/x", ""));
+            Check("osc: the form checks what is typed", Dialogs.OscForm(step).Read() is ({ } same, null) && Json.Write(same) == Json.Write(step) && Dialogs.OscForm(Steps.Osc("", 8000, "/x", "")).Read().Item2 != null && Dialogs.OscForm(Steps.Osc("a", 8000, "x", "")).Read().Item2 != null);
+            var ask = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = Dialogs.OscForm(Steps.Osc("192.168.1.30", 8000, "/cue/go", "7")).Body, Width = 440 };
+            System.Windows.Documents.TextElement.SetForeground(ask, Ui.Ink);
+            ask.Measure(new(440, 900)); ask.Arrange(new(ask.DesiredSize)); ask.UpdateLayout();
+            Save(ask, 440, (int)ask.ActualHeight, Path.Combine(folder, "osc-step.png"));
+        }
+
         // Over the network
         NetAccess.SaveOsc(["192.168.1.30"]);
         NetAccess.Save(false, [], "");
@@ -1202,7 +1224,7 @@ public static class SelfTest
         foreach (var c in choices.Where(c => !((string)c.Header).EndsWith('…'))) c.RaiseEvent(new(System.Windows.Controls.MenuItem.ClickEvent));
         Check("macros: every step in the menu reads well and is saved whole", picked.Count > 25 && picked.All(a => Steps.Tag(a) != "Mac only" && !Steps.Say(a).Contains("deleted") && Json.Write(Json.Read<SwiftEnum>(Json.Write(a))) == Json.Write(a)));
         Check("macros: none runs itself", picked.All(a => a.Case != "macro" || a.Id() != id));
-        Check("macros: the Mac's own steps are kept", Steps.Say(new SwiftEnum("sendOSC", new() { ["host"] = "x" })).StartsWith("Send OSC"));
+        Check("macros: the Mac's own steps are kept", Steps.Say(new SwiftEnum("sendMIDI", new() { ["port"] = "x" })).StartsWith("Send MIDI"));
 
         // Two that start each other
         var other = new Macro { Name = "Other", Actions = [SwiftEnum.Of("macro", id)] };

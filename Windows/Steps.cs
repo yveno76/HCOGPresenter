@@ -25,6 +25,7 @@ public static class Steps
         "showMessage" or "hideMessage" => "Message",
         "clearAll" or "clear" or "clearToLogo" => "Clear",
         "wait" => "Wait",
+        "sendOSC" => "OSC",
         "macro" => "Macro",
         "next" or "previous" or "nextItem" or "previousItem" or "triggerSlide" or "triggerPlaylistItem" or "triggerGroup" => "Slides",
         _ => "Mac only",
@@ -71,12 +72,21 @@ public static class Steps
             case "nextTrack": return "Skip to the next song in the music";
             case "pauseMedia": return "Pause the media";
             case "resumeMedia": return "Resume the media";
+            case "sendOSC": return $"Send {$"{a.Str("address")} {Words(a)}".Trim()} to {a.Str("host")}:{a.Int("port")}";
             case "wait": return $"Wait {a.Num():0.##} {(a.Num() == 1 ? "second" : "seconds")}";
         }
-        // Kept for the Mac app: "sendOSC" reads as "Send OSC".
+        // Kept for the Mac app: "sendMIDI" reads as "Send MIDI".
         var words = Regex.Replace(a.Case, "(?<=[a-z])(?=[A-Z])", " ");
         return char.ToUpperInvariant(words[0]) + words[1..] + " (does nothing on Windows yet)";
     }
+
+    /// What an OSC step sends after its address. Quotes keep words together.
+    public static string Words(SwiftEnum osc) => string.Join(' ', (osc.As<List<string>>("args") ?? []).Select(s => s == "" || s.Contains(' ') ? $"\"{s}\"" : s));
+    public static SwiftEnum Osc(string host, int port, string address, string words) => new("sendOSC", new()
+    {
+        ["host"] = host, ["port"] = port, ["address"] = address,
+        ["args"] = new JsonArray([.. Regex.Matches(words, "\"([^\"]*)\"|\\S+").Select(m => (JsonNode)(m.Groups[1].Success ? m.Groups[1].Value : m.Value))]),
+    });
 
     /// One a line, for a button's tip.
     public static string? Summary(IReadOnlyList<SwiftEnum> steps) =>
@@ -122,12 +132,15 @@ public static class Steps
         Sub("Message", [.. Show.Messages.Select(m => Ask(m.Name + (m.Fields().Count > 0 ? "…" : ""), SwiftEnum.Of("showMessage", new JsonObject { ["_0"] = m.Id.ToString().ToUpperInvariant(), ["_1"] = new JsonObject() }))), Plain(A("hideMessage"))]);
         Sub("Clear", [Plain(A("clearAll")), Plain(A("clearToLogo")), .. ScreenLook.AllLayers.Select(l => Plain(SwiftEnum.Of("clear", l)))]);
         Sub("Run a macro", Show.Macros.Where(m => m.Id != exceptMacro).Select(m => Plain(SwiftEnum.Of("macro", m.Id))));
+        // The same equipment as last time, most often.
+        var last = Show.Macros.SelectMany(m => m.Actions).LastOrDefault(a => a.Case == "sendOSC");
+        menu.Items.Add(Ui.Item("Send OSC…", () => { if (Change(owner, Osc(last?.Str("host") ?? "", last?.Int("port") ?? 8000, "/cue/go", "")) is { } a) pick(a); }));
         menu.Items.Add(Ui.Item("Wait…", () => { if (Change(owner, Wait(1)) is { } a) pick(a); }));
         return menu;
     }
 
     /// True for a step with words or numbers of its own.
-    public static bool HasDetails(SwiftEnum a) => a.Case is "triggerGroup" or "triggerSlide" or "stageMessage" or "wait"
+    public static bool HasDetails(SwiftEnum a) => a.Case is "triggerGroup" or "triggerSlide" or "stageMessage" or "wait" or "sendOSC"
         || a.Case == "showMessage" && Show.Messages.FirstOrDefault(m => m.Id == a.Id())?.Fields().Count > 0;
 
     /// Asks for a step's words or numbers. Null when the operator cancels.
@@ -139,6 +152,7 @@ public static class Steps
             case "stageMessage": return Dialogs.Ask(owner, "Stage message", "Words for the stage display", a.Str()) is { } s ? SwiftEnum.Of("stageMessage", s) : null;
             case "wait":
                 return Dialogs.Ask(owner, "Wait", "Seconds before the next step", a.Num().ToString("0.##")) is { } w && double.TryParse(w, NumberStyles.Float, CultureInfo.CurrentCulture, out var secs) && secs is > 0 and <= 86400 ? Wait(secs) : null;
+            case "sendOSC": return Dialogs.Osc(owner, a);
             case "triggerSlide": return Dialogs.PickSlide(owner, a.Id("presentation"), a.Int("index"));
             case "showMessage":
                 if (Show.Messages.FirstOrDefault(m => m.Id == a.Id()) is not { } def || def.Fields() is not { Count: > 0 } fields) return a;

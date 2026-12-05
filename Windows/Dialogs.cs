@@ -309,6 +309,41 @@ public static class Dialogs
         Form(owner, "Remote", 520, body, "Save", save);
     }
 
+    public static SwiftEnum? Osc(Window owner, SwiftEnum a)
+    {
+        var (body, read) = OscForm(a);
+        SwiftEnum? made = null;
+        return Form(owner, "Send OSC", 440, body, "Save", () => { (made, var problem) = read(); return problem; }) ? made : null;
+    }
+
+    /// The fields, and what reads them: the step, or why it can't be one.
+    public static (Panel Body, Func<(SwiftEnum?, string?)> Read) OscForm(SwiftEnum a)
+    {
+        var p = new StackPanel();
+        var host = Add(p, "Equipment's address, such as 192.168.1.30 (127.0.0.1 is this PC)", new TextBox { Text = a.Str("host") });
+        var port = Add(p, "Port it listens on", new TextBox { Text = a.Int("port").ToString(CultureInfo.InvariantCulture), Width = 90, HorizontalAlignment = HorizontalAlignment.Left });
+        var address = Add(p, "OSC address, from the equipment's manual", new TextBox { Text = a.Str("address") });
+        var words = Add(p, "Numbers or words to send with it (can be blank)", new TextBox { Text = Steps.Words(a), ToolTip = "Put a space between them. Use quotes around words that belong together." });
+        (SwiftEnum?, string?) Read()
+        {
+            var h = host.Text.Trim(); var to = address.Text.Trim();
+            if (Uri.CheckHostName(h) == UriHostNameType.Unknown) return (null, "Write the equipment's address, such as 192.168.1.30.");
+            if (!int.TryParse(port.Text, out int n) || n is < 1 or > 65535) return (null, "The port is a number from 1 to 65535.");
+            if (to.Length < 2 || to[0] != '/' || to.Contains(' ')) return (null, "The OSC address starts with / and has no spaces.");
+            return (Steps.Osc(h, n, to, words.Text), null);
+        }
+        var said = new TextBlock { Foreground = Ui.Muted, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
+        var test = Ui.Button("Send it now", () =>
+        {
+            var (step, problem) = Read();
+            if (step != null) Live.Shared.Perform(step);
+            said.Text = problem ?? "Sent. OSC doesn't say whether it arrived, so check the equipment.";
+        }, "Tries it on the equipment");
+        test.HorizontalAlignment = HorizontalAlignment.Left; test.Margin = new(0, 12, 0, 0);
+        p.Children.Add(test); p.Children.Add(said);
+        return (p, Read);
+    }
+
     public static void Follow(Window owner)
     {
         var (body, save) = FollowForm();
