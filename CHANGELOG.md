@@ -8,6 +8,8 @@ All notable changes to Churchfront Screens are recorded here. The format follows
 ### Added
 - Windows: a first version of the app, HCOG Presenter, in `Windows`. It reads and writes the same library format.
   `Windows/README.md` lists what it does not do yet.
+- Windows: ProPresenter themes come over as themes, and a song keeps the pictures and colored boxes behind its words;
+  the planner's copy brings its pictures and themes too.
 - Windows: once connected to the planner, the songs of its copy of ProPresenter come over by themselves, so a service's
   songs are there; a song deleted here doesn't come back.
 - Windows: services published in a church's own web planner come in by themselves, off until set up on that PC, and the

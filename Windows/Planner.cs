@@ -21,7 +21,8 @@ public class Planner : INotifyPropertyChanged
     record Group(string Name, List<List<string>> Slides);
     record Song(int Id, int Rev, string Name, List<Group> Groups);
     record Answer(List<Plan> Plans, List<Song> Songs);
-    record Copy(string P, string S, long N);
+    /// A file of the copy. The same contents can be in two places, so it is known by both.
+    record Copy(string P, string S, long N) { public string Key => P + "|" + S; }
     record Copies(List<Copy> Files);
     /// What was made from a plan, kept with the service so a change made here can be told from one made there.
     record Made(int Req, List<Guid> Items);
@@ -78,7 +79,12 @@ public class Planner : INotifyPropertyChanged
                 if (DateTime.UtcNow - looked > LookEvery)
                 {
                     looked = DateTime.UtcNow;
-                    try { if (await BringSongs(at, key, ct) is > 0 and var n) brought = $" {n} {(n == 1 ? "song" : "songs")} came from the planner's copy of ProPresenter."; }
+                    try
+                    {
+                        var (n, t) = await BringSongs(at, key, ct);
+                        var what = string.Join(" and ", new[] { n > 0 ? $"{n} {(n == 1 ? "song" : "songs")}" : "", t > 0 ? $"{t} {(t == 1 ? "theme" : "themes")}" : "" }.Where(x => x != ""));
+                        if (what != "") brought = $" {what} came from the planner's copy of ProPresenter.";
+                    }
                     catch (Exception e) when (!ct.IsCancellationRequested && (IsExpected(e) || e is FormatException)) { brought = " The planner's copy of ProPresenter couldn't be read: " + (e is IOException && e.InnerException == null ? e.Message : Why(e, at)); }
                 }
                 var later = Take(a);
@@ -214,6 +220,9 @@ public class Planner : INotifyPropertyChanged
     // The church's ProPresenter songs
 
     static bool IsSong(Copy f) => f.P.StartsWith("Libraries/") && ProPresenter.Extensions.Contains(Path.GetExtension(f.P).ToLowerInvariant());
+    /// The pictures songs show and the themes, which stay in the library's own Media folder.
+    static bool IsKept(Copy f) => f.P.StartsWith("Themes/") || f.P.StartsWith("Media/") && MediaRef.From(f.P) is { Kind: "image" };
+    static bool IsPart(Copy f) => IsSong(f) || IsKept(f);
     static async Task<List<Copy>> Listed(Uri at, string key, CancellationToken ct) =>
         JsonSerializer.Deserialize<Copies>(await Get(at, "api.php?r=backup_list", key, ct), plain)?.Files ?? [];
     static string Folder() => Path.Combine(Path.GetTempPath(), "HCOG Presenter restore " + Guid.NewGuid().ToString("N"));
@@ -226,8 +235,9 @@ public class Planner : INotifyPropertyChanged
         if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < list.Sum(f => f.N) + (50 << 20)) throw new IOException("There isn't enough free space on this PC.");
         foreach (var f in list)
         {
-            var to = Path.GetFullPath(Path.Combine(folder, f.P));
-            if (!to.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase) || f.P.Contains(':')) continue;
+            var root = IsKept(f) ? ProPresenter.Kept : folder;
+            var to = Path.GetFullPath(Path.Combine(root, f.P));
+            if (!to.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) || f.P.Contains(':')) continue;
             var data = await Get(at, "api.php?r=backup_get&sha=" + Uri.EscapeDataString(f.S), key, ct);
             if (!Convert.ToHexString(SHA256.HashData(data)).Equals(f.S, StringComparison.OrdinalIgnoreCase)) throw new IOException($"{f.P} arrived damaged. Try again.");
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -235,15 +245,29 @@ public class Planner : INotifyPropertyChanged
         }
     }
 
-    /// Brings in the songs of the planner's copy that this PC hasn't had yet, a few at a time. One already here by name
-    /// isn't doubled or changed, and one deleted here doesn't come back.
-    async Task<int> BringSongs(Uri at, string key, CancellationToken ct)
+    static string[] KeptThemes() => Directory.Exists(Path.Combine(ProPresenter.Kept, "Themes")) ? [Path.Combine(ProPresenter.Kept, "Themes")] : [];
+
+    /// Brings in the songs, pictures and themes of the planner's copy that this PC hasn't had yet, the songs a few at a
+    /// time. One already here by name isn't doubled or changed, and one deleted here doesn't come back.
+    async Task<(int Songs, int Themes)> BringSongs(Uri at, string key, CancellationToken ct)
     {
         await copying.WaitAsync(ct);
         try
         {
             var seen = NetAccess.Shared.PlannerCopied.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var files = (await Listed(at, key, ct)).Where(f => IsSong(f) && !seen.Contains(f.S)).ToList();
+            var all = (await Listed(at, key, ct)).Where(IsPart).ToList();
+            int themes = 0;
+            // Pictures first, so the songs find them. A theme comes whole when any of it is new.
+            var kept = all.Where(f => IsKept(f) && !seen.Contains(f.Key)).ToList();
+            if (kept.Count > 0)
+            {
+                Say($"Bringing in {kept.Count} pictures and theme files from the planner's copy of ProPresenter.");
+                await Fetch(at, key, kept, ProPresenter.Kept, ct);
+                if (kept.Any(f => f.P.StartsWith("Themes/")) && KeptThemes() is { Length: > 0 } t) themes = (await Importer.Run(t)).Themes.Count;
+                seen.UnionWith(kept.Select(f => f.Key));
+                NetAccess.SaveCopied(seen);
+            }
+            var files = all.Where(f => IsSong(f) && !seen.Contains(f.Key)).ToList();
             int added = 0;
             for (int i = 0; i < files.Count; i += 100)
             {
@@ -257,12 +281,12 @@ public class Planner : INotifyPropertyChanged
                     added += (await Importer.Run([folder])).Added.Count;
                 }
                 finally { Clear(folder); }
-                seen.UnionWith(some.Select(f => f.S));
+                seen.UnionWith(some.Select(f => f.Key));
                 NetAccess.SaveCopied(seen);
             }
             // Services that were waiting for these songs get them.
             if (added > 0) again = true;
-            return added;
+            return (added, themes);
         }
         finally { copying.Release(); }
     }
@@ -276,11 +300,12 @@ public class Planner : INotifyPropertyChanged
         await copying.WaitAsync();
         try
         {
-            var files = (await Listed(at, key, default)).Where(f => f.P == "Playlists/Library" || IsSong(f)).ToList();
-            if (files.Count == 0) throw new IOException("The planner has no copy of a ProPresenter library.");
-            await Fetch(at, key, files, folder, default);
-            var r = await Importer.Run([folder]);
-            NetAccess.SaveCopied(NetAccess.Shared.PlannerCopied.Concat(files.Where(IsSong).Select(f => f.S)));
+            var files = (await Listed(at, key, default)).Where(f => f.P == "Playlists/Library" || IsPart(f)).ToList();
+            if (!files.Any(IsSong)) throw new IOException("The planner has no copy of a ProPresenter library.");
+            // Pictures first, so the songs find them.
+            await Fetch(at, key, files.OrderByDescending(IsKept), folder, default);
+            var r = await Importer.Run([folder, .. KeptThemes()]);
+            NetAccess.SaveCopied(NetAccess.Shared.PlannerCopied.Concat(files.Where(IsPart).Select(f => f.Key)));
             // Services that were waiting for these songs get them.
             again = true;
             return r;

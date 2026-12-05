@@ -53,6 +53,15 @@ every ten minutes. One already here by name is left as it is, and one deleted he
 planner's copy brings in all of it again, with its playlists. A song picked by name in the planner gets the planner's own
 words when the planner has a song of that name.
 
+## What comes over from ProPresenter
+
+Import brings in songs and readings with their groups, arrangements, notes and chords; services; and themes, each
+template slide as a theme of its own with its words' look and box, its color and a picture that fills the screen. A
+song's pictures and colored boxes stay behind its words, and so does its background media when the file is on this PC.
+A picture that isn't on this PC yet keeps its place in the library's Media folder, and appears once the planner's copy
+brings it (Service Sync copies the pictures of ProPresenter's Media folder, not its videos). Pictures that only part of a
+theme slide shows, such as a lower third's bar, come with the songs that use them rather than with the theme.
+
 ## Follow ProPresenter or another computer
 
 ProPresenter can run the room while this app shows the same song and slide on other screens. Switch to Edit and choose

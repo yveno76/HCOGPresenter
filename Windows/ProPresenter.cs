@@ -51,7 +51,12 @@ public class Pb
 }
 
 /// Reads presentations and playlists a church saved from ProPresenter. The files are only read, never changed.
-/// The field numbers are those documented in Sources/CueScreens/Import/ProPresenterImport.swift.
+/// The field numbers are those documented in Sources/CueScreens/Import/ProPresenterImport.swift, and these, read from a
+/// church's own ProPresenter folder:
+///
+///     Base slide     4 draws its background color, 5 background color
+///     Graphics       9 fill {1 color, 3 media {2 url}, 4 on}
+///     Theme          (Themes/<name>/Theme) 3 template slides {1 base slide, 2 name}
 public static class ProPresenter
 {
     public static readonly string[] Extensions = [".pro", ".pro6"];
@@ -67,6 +72,10 @@ public static class ProPresenter
             return Directory.Exists(Path.Combine(d, "Libraries")) ? d : null;
         }
     }
+
+    /// Pictures and themes brought from a copy of a ProPresenter folder, such as the one a service planner keeps. A path
+    /// in a file that came from another computer is looked for here too.
+    public static string Kept => Path.GetFullPath(Path.Combine(Store.Shared.MediaDir, "ProPresenter"));
 
     /// ProPresenter may have the file open, so it is shared.
     static byte[] Bytes(string file)
@@ -145,7 +154,8 @@ public static class ProPresenter
             {
                 if (s.Label == "") s.Label = a.Msg(3)?.Str(2)?.Trim() ?? "";
                 if (slide.Msg(2) is not { } ps) continue;
-                (s.Elements, s.Chords) = Words(ps.Msg(1));
+                (s.Elements, s.Chords) = Words(ps.Msg(1), file);
+                if (ps.Msg(1) is { } bs && bs.Int(4) != 0 && Color(bs.Msg(5)) is { A: > 0 } bg) s.Background = bg;
                 if (ps.Msg(2)?.Bytes(1) is { } notes) s.Notes = new Rtf(notes).Text;
             }
             else if (a.Int(9) == 2 || a.Has(20)) s.Media ??= Media(a.Msg(20)?.Msg(5)?.Msg(2), file);
@@ -154,15 +164,24 @@ public static class ProPresenter
         return s;
     }
 
-    static (List<SlideElement>, string? Chords) Words(Pb? slide)
+    /// What a slide shows: its words, with the pictures and colored boxes behind or around them.
+    static (List<SlideElement>, string? Chords) Words(Pb? slide, string file)
     {
         if (slide == null) return ([], null);
         double Or(double? v, double other) => v is > 0 ? v.Value : other;
         double w = Or(slide.Msg(6)?.Num(1), Draw.W), h = Or(slide.Msg(6)?.Num(2), Draw.H), sx = Draw.W / w, sy = Draw.H / h;
         var found = new List<SlideElement>();
         var chords = new List<string>();
+        int pictures = 0;
         foreach (var g in slide.Msgs(1).Select(e => e.Msg(1)).OfType<Pb>())
         {
+            var b = g.Msg(3);
+            var box = new Box((b?.Msg(1)?.Num(1) ?? 0) * sx, (b?.Msg(1)?.Num(2) ?? 0) * sy, Or(b?.Msg(2)?.Num(1), w) * sx, Or(b?.Msg(2)?.Num(2), h) * sy);
+            if (g.Msg(9) is { } fill && fill.Int(4) != 0)
+            {
+                if (fill.Msg(3)?.Msg(2) is { } url && Picture(url, file) is { } path) { found.Add(new() { Kind = "image", ImagePath = path, Box = box, Name = Some(g.Str(2)) ?? "" }); pictures++; }
+                else if (Color(fill.Msg(1)) is { A: > 0 } color) { found.Add(new() { Kind = "shape", Fill = color, Box = box, Name = Some(g.Str(2)) ?? "" }); pictures++; }
+            }
             if (g.Msg(13) is not { } t || t.Bytes(5) is not { } data) continue;
             var rtf = new Rtf(data);
             if (rtf.Text is not ({ Length: > 0 } and var text)) continue;
@@ -176,12 +195,7 @@ public static class ProPresenter
                 st.VAlign = t.Int(6) switch { 0 => "top", 2 => "bottom", _ => "middle" };
             }
             else st = null;
-            var b = g.Msg(3);
-            found.Add(new()
-            {
-                Text = text, Style = st,
-                Box = new((b?.Msg(1)?.Num(1) ?? 0) * sx, (b?.Msg(1)?.Num(2) ?? 0) * sy, Or(b?.Msg(2)?.Num(1), w) * sx, Or(b?.Msg(2)?.Num(2), h) * sy),
-            });
+            found.Add(new() { Text = text, Style = st, Box = box });
 
             // Chords are kept by their place in the words.
             var marks = (look?.Msgs(13) ?? []).Select(x => (At: (int)Math.Clamp(x.Msg(1)?.Int(1) ?? 0, 0, rtf.Raw.Length), Chord: Some(x.Str(7)))).Where(x => x.Chord != null).OrderByDescending(x => x.At).ToList();
@@ -190,7 +204,7 @@ public static class ProPresenter
             foreach (var (at, chord) in marks) line = line.Insert(at, $"[{chord}]");
             chords.Add(Rtf.Clean(line));
         }
-        if (found.Count == 1) found = [new() { Text = found[0].Text }];                 // one block of words follows the theme
+        if (found.Count == 1 && pictures == 0) found = [new() { Text = found[0].Text }]; // one block of words follows the theme
         return (found, chords.Count == 0 ? null : string.Join("\n", chords));
     }
 
@@ -202,9 +216,21 @@ public static class ProPresenter
     }
 
     /// The file a slide plays, here or where it would be on this PC when the presentation came from another computer.
-    static MediaRef? Media(Pb? url, string file)
+    static MediaRef? Media(Pb? url, string file) => url == null ? null : Tries(url, file).Where(IsHere).Select(MediaRef.From).FirstOrDefault(m => m != null);
+
+    /// A picture in a slide. One not on this PC yet keeps the place a copy of the old Media folder brings it to, so it
+    /// appears once the planner's copy has it.
+    static string? Picture(Pb url, string file)
     {
-        if (url == null) return null;
+        static bool IsPicture(string p) => MediaRef.From(p) is { Kind: "image" };
+        if (Tries(url, file).Where(IsHere).FirstOrDefault(IsPicture) is { } here) return here;
+        if (Some(url.Msg(4)?.Str(2))?.TrimStart('/', '\\') is not { } rel || !IsPicture(rel)) return null;
+        var later = Path.GetFullPath(Path.Combine(Kept, rel));
+        return later.StartsWith(Kept + "\\", StringComparison.OrdinalIgnoreCase) ? later : null;
+    }
+
+    static List<string> Tries(Pb url, string file)
+    {
         var tries = new List<string>();
         if (Some(url.Str(1)) is { } abs)
         {
@@ -216,13 +242,62 @@ public static class ProPresenter
         }
         if (Some(url.Msg(4)?.Str(2)) is { } rel)
         {
-            rel = rel.TrimStart('/', '\\');
+            rel = rel.TrimStart('/', '\\').Replace('/', '\\');
             for (var d = Path.GetDirectoryName(file); d != null; d = Path.GetDirectoryName(d))
                 if (Path.GetFileName(d) == "Libraries") { tries.Add(Path.Combine(Path.GetDirectoryName(d)!, rel)); break; }
+            // A theme's pictures are beside it.
+            if (Path.GetDirectoryName(file) is { } here) tries.Add(Path.Combine(here, rel));
+            tries.Add(Path.Combine(Kept, rel));
             if (Workspace is { } ws) tries.Add(Path.Combine(ws, rel));
+            tries.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ProPresenter", rel));
             foreach (var sub in new[] { "", "Documents", "Videos", "Pictures", "Music", "Desktop", "Downloads" }) tries.Add(Path.Combine(Home, sub, rel));
         }
-        return tries.Where(IsHere).Select(MediaRef.From).FirstOrDefault(m => m != null);
+        return tries.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Themes
+
+    /// A theme folder's template slides, each as a theme of its own: the look of its largest words, and its color or
+    /// a picture that fills the screen behind them.
+    public static List<Theme> Themes(string file, string name)
+    {
+        var m = new Pb(Bytes(file));
+        var o = new List<Theme>();
+        var slides = m.Msgs(3);
+        foreach (var (t, i) in slides.Select((x, i) => (x, i)))
+        {
+            if (t.Msg(1) is not { } slide) continue;
+            double Or(double? v, double other) => v is > 0 ? v.Value : other;
+            double w = Or(slide.Msg(6)?.Num(1), Draw.W), h = Or(slide.Msg(6)?.Num(2), Draw.H), sx = Draw.W / w, sy = Draw.H / h;
+            Box BoxOf(Pb g) { var b = g.Msg(3); return new((b?.Msg(1)?.Num(1) ?? 0) * sx, (b?.Msg(1)?.Num(2) ?? 0) * sy, Or(b?.Msg(2)?.Num(1), w) * sx, Or(b?.Msg(2)?.Num(2), h) * sy); }
+            var elements = slide.Msgs(1).Select(e => e.Msg(1)).OfType<Pb>().ToList();
+            // Every box can hold words, a picture's too: the largest one with words in it, else the largest that isn't a picture.
+            var texts = elements.Where(g => g.Msg(13) != null && !(g.Msg(9) is { } f && f.Int(4) != 0 && f.Has(3))).OrderByDescending(g => BoxOf(g).W * BoxOf(g).H).ToList();
+            var words = texts.FirstOrDefault(g => g.Msg(13)!.Bytes(5) is { } b && new Rtf(b).Text.Trim() != "") ?? texts.FirstOrDefault();
+            var picture = elements.Where(g => g.Msg(9) is { } f && f.Int(4) != 0 && BoxOf(g).W * BoxOf(g).H >= Draw.W * Draw.H * 0.9)
+                .Select(g => g.Msg(9)!.Msg(3)?.Msg(2) is { } url ? Media(url, file) : null).FirstOrDefault(x => x is { Kind: "image" or "video" });
+            if (words == null && picture == null) continue;
+            var theme = new Theme
+            {
+                Name = slides.Count == 1 ? name : $"{name} · {Some(t.Str(2)) ?? (i + 1).ToString(CultureInfo.InvariantCulture)}",
+                Background = slide.Int(4) != 0 && Color(slide.Msg(5)) is { A: > 0 } bg ? new RGBA(bg.R, bg.G, bg.B) : RGBA.Black,
+                Media = picture,
+            };
+            if (words != null)
+            {
+                theme.TextBox = BoxOf(words);
+                var text = words.Msg(13)!;
+                var font = text.Msg(3)?.Msg(1);
+                var st = text.Bytes(5) is { } rtf ? new Rtf(rtf).Style(Math.Min(sx, sy)) : null;
+                st ??= new TextStyle { Size = Or(font?.Num(2), 60) * Math.Min(sx, sy), Color = Color(text.Msg(3)?.Msg(3)) ?? RGBA.White };
+                st.Font = Some(font?.Str(9)) ?? st.Font;
+                if (font?.Str(1) is { } full) st.Weight = Rtf.Weight(full);
+                st.VAlign = text.Int(6) switch { 0 => "top", 2 => "bottom", _ => "middle" };
+                theme.Text = st;
+            }
+            o.Add(theme);
+        }
+        return o;
     }
     /// Only files on this PC's own drives: a path in someone's file must never reach out to another computer.
     static bool IsHere(string path) => path.Length > 2 && path[1] == ':' && !path.StartsWith(@"\\") && File.Exists(path);
@@ -340,8 +415,8 @@ public static class Importer
 {
     public class Result
     {
-        public List<string> Added = [], Playlists = [], Skipped = [], Problems = [];
-        public string Summary => $"Added {Added.Count} {(Added.Count == 1 ? "presentation" : "presentations")}{(Playlists.Count > 0 ? $" and {Playlists.Count} {(Playlists.Count == 1 ? "service" : "services")}" : "")}. "
+        public List<string> Added = [], Playlists = [], Themes = [], Skipped = [], Problems = [];
+        public string Summary => $"Added {Added.Count} {(Added.Count == 1 ? "presentation" : "presentations")}{(Playlists.Count > 0 ? $", {Playlists.Count} {(Playlists.Count == 1 ? "service" : "services")}" : "")}{(Themes.Count > 0 ? $", {Themes.Count} {(Themes.Count == 1 ? "theme" : "themes")}" : "")}. "
             + $"{Skipped.Count} already here. {Problems.Count} {(Problems.Count == 1 ? "problem" : "problems")}.";
     }
 
@@ -351,10 +426,11 @@ public static class Importer
     public static async Task<Result> Run(IEnumerable<string> paths)
     {
         var r = new Result();
-        var (read, lists) = await Task.Run(() =>
+        var (read, lists, themes) = await Task.Run(() =>
         {
             var files = new List<string>();
             var lists = new List<(string, List<ProPresenter.Item>)>();
+            var themes = new List<Theme>();
             foreach (var p in paths)
             {
                 if (!Directory.Exists(p)) { files.Add(p); continue; }
@@ -364,6 +440,13 @@ public static class Importer
                 var spaces = Directory.EnumerateDirectories(p, "Playlists", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }).Select(d => Path.GetDirectoryName(d)!).Order();
                 try { foreach (var s in spaces) lists.AddRange(ProPresenter.Playlists(s)); }
                 catch (Exception e) when (IsFileError(e)) { r.Problems.Add($"Playlists: {e.Message}"); }
+                // Themes/<name>/Theme, a theme in a folder of themes, or the Themes folder itself
+                var top = Path.GetFileName(Path.TrimEndingDirectorySeparator(p)).Equals("Themes", StringComparison.OrdinalIgnoreCase) ? [p]
+                    : Directory.EnumerateDirectories(p, "Themes", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }).Order().ToList();
+                foreach (var dir in top)
+                    foreach (var t in Directory.EnumerateFiles(dir, "Theme", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }).Order())
+                        try { themes.AddRange(ProPresenter.Themes(t, Path.GetRelativePath(dir, Path.GetDirectoryName(t)!).Replace('\\', '/').Replace("/", " · "))); }
+                        catch (Exception e) when (IsFileError(e)) { r.Problems.Add($"Theme {Path.GetFileName(Path.GetDirectoryName(t))}: {e.Message}"); }
             }
             // A playlist can hold presentations kept outside the folder.
             files.AddRange(lists.SelectMany(l => l.Item2).Select(i => i.File).OfType<string>());
@@ -374,7 +457,7 @@ public static class Importer
                 try { read.Add((f, ProPresenter.Read(f))); }
                 catch (Exception e) when (IsFileError(e)) { r.Problems.Add($"{Path.GetFileName(f)}: {e.Message}"); }
             }
-            return (read, lists);
+            return (read, lists, themes);
         });
 
         var lib = Store.Shared;
@@ -407,11 +490,18 @@ public static class Importer
             made.Add(pl);
             r.Playlists.Add(name);
         }
-        if (add.Count + made.Count > 0)
+        var looks = new List<Theme>();
+        foreach (var t in themes)
+        {
+            if (lib.Show.Themes.Concat(looks).Any(x => x.Name.Equals(t.Name, StringComparison.CurrentCultureIgnoreCase))) { r.Skipped.Add(t.Name); continue; }
+            looks.Add(t);
+            r.Themes.Add(t.Name);
+        }
+        if (add.Count + made.Count + looks.Count > 0)
             lib.AsOne(() =>
             {
                 foreach (var p in add) lib.Add(p);
-                if (made.Count > 0) lib.EditShow(s => s.Playlists.AddRange(made));
+                if (made.Count + looks.Count > 0) lib.EditShow(s => { s.Playlists.AddRange(made); s.Themes.AddRange(looks); });
             });
         return r;
     }

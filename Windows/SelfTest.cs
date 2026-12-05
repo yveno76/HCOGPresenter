@@ -569,7 +569,7 @@ public static class SelfTest
         // A song in the planner's copy of a ProPresenter library, and one whose name would put it somewhere else
         var old = File.ReadAllBytes(Path.Combine(folder, "workspace", "Libraries", "Songs", "Older.pro6"));
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(old)).ToLowerInvariant();
-        var copies = $$"""{"ok":true,"files":[{"p":"Libraries/Test/From the copy.pro6","s":"{{sha}}","n":{{old.Length}},"m":0},{"p":"Libraries/../../planner-escaped.pro6","s":"{{sha}}","n":1,"m":0},{"p":"Themes/x/Theme","s":"{{sha}}","n":1,"m":0}]}""";
+        var copies = $$"""{"ok":true,"files":[{"p":"Libraries/Test/From the copy.pro6","s":"{{sha}}","n":{{old.Length}},"m":0},{"p":"Libraries/../../planner-escaped.pro6","s":"{{sha}}","n":1,"m":0},{"p":"Themes/x/Theme","s":"{{sha}}","n":1,"m":0},{"p":"Media/Assets/x.png","s":"{{sha}}","n":1,"m":0},{"p":"Media/Assets/x.mp4","s":"{{sha}}","n":1,"m":0}]}""";
         bool onlyGet = true; int refused = 0;
         var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         server.Start();
@@ -611,7 +611,7 @@ public static class SelfTest
             && lib.Presentation(Service()!.Items[2].PresentationID)?.Name == "Doxology" && lib.Presentation(Service()!.Items[3].PresentationID)?.Name.Replace("Psalms", "Psalm").StartsWith("Psalm 23:1") == true);
         Presentation? FromCopy() => lib.Presentations.FirstOrDefault(p => p.Name == "From the copy");
         Check("planner: the old library's songs come over by themselves", FromCopy() is { } fc && Service()!.Items[5].PresentationID == fc.Id && planner.Status.Contains("1 song came")
-            && NetAccess.Shared.PlannerCopied.SequenceEqual([sha]));
+            && new[] { "Libraries/Test/From the copy.pro6|", "Media/Assets/x.png|", "Themes/x/Theme|" }.All(p => NetAccess.Shared.PlannerCopied.Contains(p + sha)) && File.Exists(Path.Combine(ProPresenter.Kept, "Media", "Assets", "x.png")) && !File.Exists(Path.Combine(ProPresenter.Kept, "Media", "Assets", "x.mp4")));
 
         // Changed here, then published again
         Hymn()!.Groups[0].Slides[0].Notes = "Slowly";
@@ -677,12 +677,27 @@ public static class SelfTest
             .. Cue("c2", false, Text("Above", 0), Text(@"\super 1\nosupersub Below", 270)),
             .. Cue("c3", true, Text("Left over", 0)),
         ];
+        // Pictures and a colored bar behind the words, as a theme leaves them in a song
+        byte[] Bounds(double x, double y, double w, double h) => F(3, F(1, D(1, x), D(2, y)), F(2, D(1, w), D(2, h)));
+        byte[] Pic(string rel, double x, double y, double w, double h) => F(1, F(1, F(2, "Back"), Bounds(x, y, w, h), F(9, F(3, F(2, F(4, N(1, 10), F(2, rel)))), N(4, 1))));
+        byte[] Bar(double x, double y, double w, double h) => F(1, F(1, F(2, "Bar"), Bounds(x, y, w, h), F(9, F(1, D(1, 0), D(2, 0), D(3, 1), D(4, 1)), N(4, 1))));
+        byte[] Pictured() =>
+        [
+            .. F(2, F(1, "pic")), .. F(3, "Pictured"), .. Group("p1", "Verse 1", "q1"),
+            .. F(13, F(1, F(1, "q1")), N(12, 1), F(10, N(9, 11), F(23, F(2, F(1, Pic("Media/hill.png", 0, 0, 960, 540), Pic("Media/away.png", 0, 400, 960, 140),
+                Bar(0, 500, 960, 40), Text("Pictured words", 0), N(4, 1), F(5, D(1, 0.2), D(4, 1)), F(6, D(1, 960), D(2, 540))))))),
+        ];
         var ws = Path.Combine(folder, "workspace");
-        foreach (var d in new[] { @"Libraries\Songs", "Playlists", "Media" }) Directory.CreateDirectory(Path.Combine(ws, d));
+        foreach (var d in new[] { @"Libraries\Songs", "Playlists", "Media", @"Themes\Test Look\Assets" }) Directory.CreateDirectory(Path.Combine(ws, d));
+        Save(new DrawingVisual(), 4, 4, Path.Combine(ws, "Themes", "Test Look", "Assets", "back.png"));
+        File.WriteAllBytes(Path.Combine(ws, "Themes", "Test Look", "Theme"), [
+            .. F(3, F(1, F(1, F(1, F(2, "Back"), Bounds(0, 0, 1920, 1080), F(9, F(3, F(2, F(4, N(1, 12), F(2, "Assets/back.png")))), N(4, 1)))), Text("Theme words", 300), F(6, D(1, 1920), D(2, 1080))), F(2, "Lyrics")),
+            .. F(3, F(1, F(6, D(1, 1920), D(2, 1080))), F(2, "Empty"))]);
         string At(string name) => Path.Combine(ws, "Libraries", "Songs", name);
         Save(new DrawingVisual(), 4, 4, Path.Combine(ws, "Media", "hill.png"));
         File.WriteAllBytes(At("Test Song (Live) [feat.pro"), Song("Test Song"));
         File.WriteAllBytes(At("Cut short.pro"), Song("Cut short")[..300]);
+        File.WriteAllBytes(At("Pictured.pro"), Pictured());
         File.WriteAllText(At("Broken.pro"), "not a presentation");
         string B64(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
         File.WriteAllText(At("Older.pro6"), $"""
@@ -696,7 +711,7 @@ public static class SelfTest
 
         int had = lib.Presentations.Count;
         var r = await Importer.Run([ws]);
-        Check("import: songs and services come in, and a broken file is reported", r.Added.Order().SequenceEqual(["Cut short", "Older", "Test Song (Live)"]) && r.Playlists is ["Test service"]
+        Check("import: songs and services come in, and a broken file is reported", r.Added.Order().SequenceEqual(["Cut short", "Older", "Pictured", "Test Song (Live)"]) && r.Playlists is ["Test service"]
             && r.Problems.Count == 2 && r.Problems.Any(p => p.StartsWith("Broken")) && r.Problems.Any(p => p.Contains("Missing")));
         var song = lib.Presentations.First(p => p.Name == "Test Song (Live)");
         Check("import: groups, order and leftover slides", song.Groups.Select(g => g.Name).SequenceEqual(["Verse 1", "Chorus", "Other Slides"]) && song.Ordered().Count == 4
@@ -705,16 +720,20 @@ public static class SelfTest
         Check("import: words, notes, chords and media", s1.PlainText == "Test words café\nand it’s fine" && s1 is { Notes: "Softly", Enabled: true, Media.Name: "hill.png" } && s1.Chords == "Test [G]words café\nand it’s fine");
         Check("import: one block of words follows the theme", s1.Elements is [{ Style: null, Box.IsSafe: true }]);
         Check("import: several keep their places and look", !s2.Enabled && s2.Elements is [_, { Text: "1 Below", Box: { X: 0, Y: 540, W: 1920, H: 540 }, Style: { Font: "Georgia", Weight: 700, Size: 100, HAlign: "center", VAlign: "bottom", Color.HexString: "#FF0000" } }]);
+        var pictured = lib.Presentations.First(p => p.Name == "Pictured").Groups[0].Slides[0];
+        Check("import: a song's pictures and bars stay behind its words", pictured.Elements is [{ Kind: "image", Box: { X: 0, Y: 0, W: 1920, H: 1080 } } hill, { Kind: "image" } away, { Kind: "shape", Fill.HexString: "#0000FF" }, { Kind: "text", Text: "Pictured words", Style.Font: "Georgia" }]
+            && hill.ImagePath == Path.GetFullPath(Path.Combine(ws, "Media", "hill.png")) && away.ImagePath == Path.Combine(ProPresenter.Kept, "Media", "away.png") && pictured.Background is { R: > 0.19 and < 0.21 });
+        Check("import: ProPresenter themes", r.Themes is ["Test Look · Lyrics"] && lib.Show.Themes.First(t => t.Name == "Test Look · Lyrics") is { Media.Name: "back.png", Text.Font: "Georgia", TextBox: { Y: 300, W: 960 } });
         var older = lib.Presentations.First(p => p.Name == "Older");
         Check("import: ProPresenter 6", older.Ordered().Count == 2 && older.Groups[0] is { Color.HexString: "#0000FF", Slides: [{ PlainText: "Older words", Notes: "Slow" }] });
         var service = lib.Show.Playlists.First(p => p.Name == "Test service");
         Check("import: the service holds the song", service.Items.Select(i => i.Kind.Case).SequenceEqual(["header", "presentation"]) && service.Items[1].PresentationID == song.Id);
         var again = await Importer.Run([ws]);
-        Check("import: a second time adds nothing", again.Added.Count == 0 && again.Playlists.Count == 0 && lib.Presentations.Count == had + 3);
+        Check("import: a second time adds nothing", again.Added.Count == 0 && again.Playlists.Count == 0 && again.Themes.Count == 0 && lib.Presentations.Count == had + 4);
         lib.Undo();
-        Check("import: one undo takes it all back", lib.Presentations.Count == had && lib.Show.Playlists.All(p => p.Name != "Test service"));
+        Check("import: one undo takes it all back", lib.Presentations.Count == had && lib.Show.Playlists.All(p => p.Name != "Test service") && lib.Show.Themes.All(t => t.Name != "Test Look · Lyrics"));
         lib.Redo();
-        Check("import: redo brings it back", lib.Presentations.Count == had + 3 && lib.Show.Playlists.First(p => p.Name == "Test service").Items.Count == 2);
+        Check("import: redo brings it back", lib.Presentations.Count == had + 4 && lib.Show.Playlists.First(p => p.Name == "Test service").Items.Count == 2);
         lib.Undo();
         lib.SaveNow();
     }
