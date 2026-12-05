@@ -43,9 +43,10 @@ public class App : Application
             Outputs.Start();
             NetAccess.Open(NetAccess.DefaultFile);
             RemoteServer.Apply();
+            ProPresenterFollow.Shared.Apply();
             Backups.Start();
         };
-        app.Exit += (_, _) => { RemoteServer.Stop(); Store.Shared.Close(); };
+        app.Exit += (_, _) => { RemoteServer.Stop(); ProPresenterFollow.Shared.Stop(); Store.Shared.Close(); };
         return app.Run();
     }
 }

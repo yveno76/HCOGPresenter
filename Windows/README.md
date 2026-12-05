@@ -22,6 +22,12 @@ and next, the section, notes, running timers, the time and stage messages, as la
 buttons, but it uses the remote's password, so anyone who has that can also open the remote. Set the phone to keep its
 screen on. The Mac app doesn't have this page.
 
+## Follow ProPresenter
+
+ProPresenter can run the room while this app shows the same song and slide on other screens. Switch to Edit and choose
+Follow ProPresenter. The song must be in this library too, and Enable Network must be on in ProPresenter's settings. It
+is off at first, and only reads from ProPresenter.
+
 ## Backups
 
 Slides and settings are copied every day to `Backups` in the library, and the newest 30 copies are kept. Media is not
@@ -39,7 +45,7 @@ Video and music playback and real display outputs need checking by hand.
 - Setup and Stream modes, streaming and recording
 - NDI, DeckLink, camera and window capture, canvases and screen shaping
 - MIDI, OSC, RossTalk and TCP/UDP control, text command mappings, the HTTP catalog and the presentation API
-- Following ProPresenter or the band, Director sync, and the Claude connector
+- Following the band, Director sync, and the Claude connector
 - Some kinds of playlist item when importing from ProPresenter (the import lists any it leaves out)
 - Importing from Keynote, SongSelect, ChordPro, OpenLyrics and Planning Center
 - An overlay editor, and macro steps that send MIDI, OSC or other commands to other equipment

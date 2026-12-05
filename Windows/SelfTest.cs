@@ -113,6 +113,7 @@ public static class SelfTest
         await Music(folder);
         await Customize(folder, w);
         await Remote(folder);
+        await Follow(folder);
         await Imports(folder);
         var import = Dialogs.ImportWindow(null, Path.Combine(folder, "workspace"));
         import.WindowStartupLocation = WindowStartupLocation.Manual; import.Left = import.Top = -20000; import.ShowActivated = false;
@@ -675,6 +676,90 @@ public static class SelfTest
         Save(b, 520, (int)b.ActualHeight, Path.Combine(folder, "remote.png"));
     }
 
+    static async Task Follow(string folder)
+    {
+        var lib = Store.Shared; var live = Live.Shared; var follow = ProPresenterFollow.Shared;
+        live.Perform("clearAll");
+        Check("follow: off in a new library", !lib.Show.Control.ProPresenterFollow && !Json.Read<ControlSettings>("{}").ProPresenterFollow && follow.Status == "Off");
+        Check("follow: addresses", ProPresenterFollow.Address("192.168.1.15:49464") is { Port: 49464 } && ProPresenterFollow.Address("http://studio.local:80") != null && ProPresenterFollow.Address("192.168.1.15") == null && ProPresenterFollow.Address("nonsense here:1") == null);
+        Check("follow: names and sections", ProPresenterMirror.LooseName("DOXOLOGY (Live) [feat. Us]") == "doxology" && ProPresenterMirror.Section("Pre-Chorus 2 x3") == ("prechorus", "2") && ProPresenterMirror.Section("Pre") == ("prechorus", ""));
+
+        // A made-up song: two verses with a chorus after each
+        var song = new Presentation { Name = "Hill Song", Groups = LyricParser.Parse("[Verse 1]\nMorning on the hill\n\n[Chorus]\nSing it out\n\n[Verse 2]\nEvening in the vale") };
+        lib.Add(song);
+        var v = song.Groups.ToDictionary(g => g.Name, g => g);
+        var ours = new[] { "Verse 1", "Chorus", "Verse 2", "Chorus" }.Select((n, i) => new PlaySlide(i, i, 0, v[n], v[n].Slides[0])).ToList();
+        int? At(string group, string text, int at) => ProPresenterMirror.Pick(new(group, 0, text), at, 4, ours);
+        Check("follow: words first, then sections", At("Chorus", "SING it,\nout!", 1) == 1 && At("Chorus", "sing it out", 3) == 3 && At("Verse 2", "Other words", 2) == 2 && At("Verse 7", "Other words", 0) == 0 && At("Bridge", "Other words", 0) == null);
+
+        // Something that answers as ProPresenter does, at a port it is found by
+        const string arranged = """{"presentation":{"id":{"uuid":"AA","name":"Hill song (Live)"},"groups":[{"uuid":"v1","name":"Verse 1","slides":[{"text":"Morning on the hill"}]},{"uuid":"c","name":"Chorus","slides":[{"text":"Sing it out"}]},{"uuid":"v2","name":"Verse 2","slides":[{"text":"Evening in the vale"}]}],"arrangements":[{"id":{"uuid":"R"},"groups":["v1","c","v2","c"]}],"current_arrangement":"R"}}""";
+        string index = """{"presentation_index":null}""", text = ""; bool broken = false, onlyGet = true;
+        void Put(int i, string words, string uuid = "AA") { index = $$$$"""{"presentation_index":{"index":{{{{i}}}},"presentation_id":{"uuid":"{{{{uuid}}}}","name":"x"}}}"""; text = $$$"""{"current":{"text":"{{{words}}}"}}"""; }
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        int port = ((System.Net.IPEndPoint)server.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await server.AcceptTcpClientAsync();
+                    var s = c.GetStream();
+                    var buf = new byte[4096];
+                    var ask = System.Text.Encoding.ASCII.GetString(buf, 0, await s.ReadAsync(buf)).Split(' ');
+                    onlyGet &= ask[0] == "GET";
+                    var b = System.Text.Encoding.UTF8.GetBytes(ask[1] switch { "/version" => """{"host_description":"ProPresenter 21.4"}""", "/v1/presentation/slide_index" => index, "/v1/status/slide" => text, "/v1/presentation/AA" => arranged, _ => "" });
+                    var code = broken ? "500 Broken" : b.Length > 0 ? "200 OK" : ask[1] == "/v1/status/slide" ? "204 Empty" : "404 Missing";
+                    if (code[0] != '2') b = [];
+                    await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 {code}\r\n{(code[..3] == "204" ? "" : $"Content-Length: {b.Length}\r\n")}Connection: close\r\n\r\n"));
+                    await s.WriteAsync(b);
+                }
+            }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException or IOException) { }
+        });
+        Check("follow: found by the port it listens on", await ProPresenterFollow.Find("", default, System.Diagnostics.Process.GetCurrentProcess().ProcessName) is { } found && found.Port == port && ProPresenterFollow.Ports("no such program").Count == 0);
+
+        async Task<bool> Soon(Func<bool> yes) { for (int i = 0; i < 60 && !yes(); i++) await Task.Delay(50); return yes(); }
+        bool Up(int i) => live.Slide is { } s && s.PresentationID == song.Id && s.Index == i;
+        Put(0, "Morning on the hill");
+        lib.EditShow(s => { s.Control.ProPresenterFollow = true; s.Control.ProPresenterFollowAddress = "127.0.0.1:" + port; }, false);
+        follow.Apply();
+        Check("follow: the same slide goes up", await Soon(() => Up(0)) && follow.Status.Contains("Hill Song, Verse 1 slide 1"));
+        Put(2, "Evening in the vale");
+        Check("follow: it moves along", await Soon(() => Up(2)));
+        broken = true;
+        await Task.Delay(700);
+        Check("follow: trouble leaves the slide up", Up(2));
+        broken = false;
+        var (form, _) = Dialogs.FollowForm();
+        var b = new System.Windows.Controls.Border { Background = Ui.Surface, Padding = new(18), Child = form, Width = 480 };
+        System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
+        b.Measure(new(480, 900)); b.Arrange(new(b.DesiredSize)); b.UpdateLayout();
+        Save(b, 480, (int)b.ActualHeight, Path.Combine(folder, "follow.png"));
+        index = """{"presentation_index":null}"""; text = "";
+        Check("follow: clearing there clears here", await Soon(() => live.Slide == null));
+        Put(0, "Morning on the hill");
+        await Soon(() => Up(0));
+        var other = lib.Presentations.First(p => p.Name == "Doxology");
+        live.Trigger(new(other.Id, 1));
+        index = """{"presentation_index":null}"""; text = "";
+        await Task.Delay(900);
+        Check("follow: the operator's own slide stays", live.Slide?.PresentationID == other.Id);
+        Put(0, "x", "BB");
+        await Task.Delay(700);
+        Check("follow: a song it can't read changes nothing", live.Slide?.PresentationID == other.Id);
+        lib.EditShow(s => { s.Control.ProPresenterFollow = false; s.Control.ProPresenterFollowAddress = ""; }, false);
+        follow.Apply();
+        Put(1, "Sing it out");
+        await Task.Delay(600);
+        Check("follow: off stops it, and it only ever read", live.Slide?.PresentationID == other.Id && follow.Status == "Off" && onlyGet);
+        server.Stop();
+        live.Perform("clearAll");
+        lib.Delete(song);
+    }
+
     static async Task Customize(string folder, MainWindow w)
     {
         var lib = Store.Shared; var live = Live.Shared;
@@ -686,7 +771,13 @@ public static class SelfTest
         async Task Settle() { await Task.Delay(250); w.UpdateLayout(); }
         void Set(string key, string state) => lib.EditShow(s => ShowMode.Set(s.ShowProfile!, ShowMode.Parts.First(p => p.Key == key), state));
         live.Perform("clearAll");
+        bool Follows() => Find<System.Windows.Controls.TextBlock>(w).Any(t => t.IsVisible && t.Text == ProPresenterFollow.Shared.Status);
         w.ShowState(false, false); await Settle();
+        bool quiet = !Follows();
+        lib.EditShow(s => s.Control.ProPresenterFollow = true, false); await Settle();
+        Check("follow: Show mode says what it is doing", quiet && Follows());
+        Save(main, (int)main.ActualWidth, (int)main.ActualHeight, Path.Combine(folder, "window-follow.png"));
+        lib.EditShow(s => s.Control.ProPresenterFollow = false, false); await Settle();
         Check("show mode: a library made here shows everything", ShowMode.Parts.All(p => ShowMode.State(p.Key) == "open") && Seen("Screens…") && Seen("Music…") && Text("TIMERS"));
 
         lib.EditShow(s => s.ShowProfile!.States["ask"] = "open");

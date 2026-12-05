@@ -490,6 +490,10 @@ public class ControlSettings : Rec
 {
     public bool HttpEnabled { get; set; }
     public int HttpPort { get; set; } = 57133;
+    /// Put up the slide ProPresenter has up.
+    public bool ProPresenterFollow { get; set; }
+    /// Its address and port on another computer; empty is this PC.
+    public string ProPresenterFollowAddress { get; set; } = "";
 }
 
 /// What Show mode does with each part of the window, where it differs from the standard.

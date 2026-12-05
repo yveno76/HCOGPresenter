@@ -309,6 +309,35 @@ public static class Dialogs
         Form(owner, "Remote", 520, body, "Save", save);
     }
 
+    public static void Follow(Window owner)
+    {
+        var (body, save) = FollowForm();
+        Form(owner, "Follow ProPresenter", 480, body, "Save", save);
+    }
+
+    public static (Panel Body, Func<string?> Save) FollowForm()
+    {
+        var c = Lib.Show.Control;
+        var p = new StackPanel();
+        TextBlock Wrapped(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Muted, Margin = new(0, 8, 0, 0) };
+        p.Children.Add(Wrapped("ProPresenter runs the room, and this app shows the same song and slide on its own screens, such as a stream or a stage display. The song must be in this library too. Nothing in ProPresenter is changed."));
+        var on = Check("Follow ProPresenter", c.ProPresenterFollow);
+        p.Children.Add(on);
+        var address = Add(p, "ProPresenter's address and port, such as 192.168.1.15:49464 (blank is this PC)", new TextBox { Text = c.ProPresenterFollowAddress });
+        p.Children.Add(Wrapped("In ProPresenter, turn on Enable Network in its Network settings. The port is there too."));
+        var now = Wrapped("");
+        ProPresenterFollow.Show(now);
+        p.Children.Add(now);
+        return (p, () =>
+        {
+            var a = address.Text.Trim();
+            if (a != "" && ProPresenterFollow.Address(a) == null) return "Write the address and port like 192.168.1.15:49464.";
+            Lib.EditShow(s => { s.Control.ProPresenterFollow = on.IsChecked == true; s.Control.ProPresenterFollowAddress = a; }, false);
+            ProPresenterFollow.Shared.Apply();
+            return null;
+        });
+    }
+
     /// The fields, and what saves them.
     public static (Panel Body, Func<string?> Save) RemoteForm()
     {

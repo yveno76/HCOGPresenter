@@ -773,6 +773,22 @@ public class MainWindow : Window
         part.Children.Add(Ui.Row(Ui.Button("Show", () => { typed.Remove(stageKey); Now.Perform(SwiftEnum.Of("stageMessage", text.Text)); }), Ui.Button("Hide", () => { typed.Remove(stageKey); Now.Perform("hideStageMessage"); })));
         if (editing) { var edit = Ui.Button("Edit stage layouts…", EditStage); edit.HorizontalAlignment = HorizontalAlignment.Left; edit.Margin = new(0, 6, 0, 0); part.Children.Add(edit); }
 
+        // Slides that change by themselves are explained wherever the operator is working.
+        if (editing || Lib.Show.Control.ProPresenterFollow)
+        {
+            Head("ProPresenter");
+            if (Lib.Show.Control.ProPresenterFollow)
+            {
+                var status = Ui.Text("", 12, Ui.Muted);
+                status.TextWrapping = TextWrapping.Wrap; status.Margin = new(0, 0, 0, 6);
+                ProPresenterFollow.Show(status);
+                part.Children.Add(status);
+            }
+            var follow = Ui.Button("Follow ProPresenter…", () => Dialogs.Follow(this), "Show the same slide ProPresenter has up");
+            follow.HorizontalAlignment = HorizontalAlignment.Left;
+            part.Children.Add(follow);
+        }
+
         if (!editing) return;
         Head("Library");
         var backups = Ui.Button("Backups…", () => Dialogs.Backups(this), "Put the slides and settings back to an earlier day");
